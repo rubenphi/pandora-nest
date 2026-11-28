@@ -87,6 +87,12 @@ export class AppInitializerService implements OnApplicationBootstrap {
 		}
 
 		try {
+			await this.ensureSurveySessionColumns();
+		} catch (error) {
+			this.logger.warn('No se pudieron verificar las columnas de survey_sessions:', error);
+		}
+
+		try {
 			await this.ensureGradeColumns();
 		} catch (error) {
 			this.logger.warn('No se pudieron verificar las columnas de grade:', error);
@@ -162,6 +168,7 @@ export class AppInitializerService implements OnApplicationBootstrap {
 					"templateId" integer NOT NULL,
 					"year" integer NOT NULL,
 					"label" varchar(255) NOT NULL,
+					"sessionDate" date,
 					"createdAt" TIMESTAMP NOT NULL DEFAULT now(),
 					CONSTRAINT "FK_survey_sessions_template" FOREIGN KEY ("templateId") REFERENCES "survey_templates" ("id") ON DELETE CASCADE
 				);
@@ -200,6 +207,7 @@ export class AppInitializerService implements OnApplicationBootstrap {
 					"templateId" integer NOT NULL,
 					"year" integer NOT NULL,
 					"label" varchar NOT NULL,
+					"sessionDate" date,
 					"createdAt" datetime NOT NULL DEFAULT (datetime('now')),
 					CONSTRAINT "FK_survey_sessions_template" FOREIGN KEY ("templateId") REFERENCES "survey_templates" ("id") ON DELETE CASCADE
 				);
@@ -224,6 +232,31 @@ export class AppInitializerService implements OnApplicationBootstrap {
 			await this.ensureDefaultSurveyTemplates();
 		} catch (e) {
 			this.logger.warn('Error al verificar plantillas por defecto:', e);
+		}
+	}
+
+	private async ensureSurveySessionColumns() {
+		const queryRunner = this.dataSource.createQueryRunner();
+		await queryRunner.connect();
+		try {
+			const table = await queryRunner.getTable('survey_sessions');
+			if (!table) return;
+
+			const driver = this.dataSource.options.type;
+			if (!table.findColumnByName('sessionDate')) {
+				await queryRunner.query(
+					driver === 'postgres'
+						? `ALTER TABLE "survey_sessions" ADD COLUMN IF NOT EXISTS "sessionDate" date`
+						: `ALTER TABLE "survey_sessions" ADD COLUMN "sessionDate" date`,
+				);
+				this.logger.log('Columna survey_sessions.sessionDate agregada exitosamente.');
+			}
+		} catch (err: any) {
+			if (!err.message?.includes('duplicate column')) {
+				this.logger.warn('Error al verificar survey_sessions.sessionDate:', err.message);
+			}
+		} finally {
+			await queryRunner.release();
 		}
 	}
 

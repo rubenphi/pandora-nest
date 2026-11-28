@@ -23,6 +23,9 @@ export class SurveySession {
 	@Column()
 	label: string;
 
+	@Column({ type: 'date', nullable: true })
+	sessionDate?: string;
+
 	@CreateDateColumn()
 	createdAt: Date;
 }

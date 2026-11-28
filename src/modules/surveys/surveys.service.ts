@@ -109,6 +109,7 @@ export class SurveysService {
 			template,
 			year: dto.year,
 			label: dto.label,
+			sessionDate: dto.sessionDate || new Date().toISOString().split('T')[0],
 		});
 		return this.sessionRepository.save(session);
 	}
@@ -140,6 +141,7 @@ export class SurveysService {
 		const session = await this.findSessionById(id);
 		if (dto.year !== undefined) session.year = dto.year;
 		if (dto.label !== undefined) session.label = dto.label;
+		if (dto.sessionDate !== undefined) session.sessionDate = dto.sessionDate;
 		return this.sessionRepository.save(session);
 	}
 

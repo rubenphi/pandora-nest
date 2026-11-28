@@ -152,6 +152,11 @@ export class CreateSurveySessionDto {
 	@IsString()
 	@IsNotEmpty()
 	label: string;
+
+	@ApiProperty({ required: false, example: '2026-11-28' })
+	@IsOptional()
+	@IsString()
+	sessionDate?: string;
 }
 
 export class QuerySurveySessionDto {
@@ -179,4 +184,9 @@ export class UpdateSurveySessionDto {
 	@IsOptional()
 	@IsString()
 	label?: string;
+
+	@ApiProperty({ required: false, example: '2026-11-28' })
+	@IsOptional()
+	@IsString()
+	sessionDate?: string;
 }
