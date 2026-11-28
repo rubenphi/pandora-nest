@@ -99,9 +99,45 @@ export class AppInitializerService implements OnApplicationBootstrap {
 		}
 
 		try {
+			await this.ensureActivityColumns();
+		} catch (error) {
+			this.logger.warn('No se pudieron verificar las columnas de activities:', error);
+		}
+
+		try {
 			await this.ensureAttendanceTables();
 		} catch (error) {
 			this.logger.warn('No se pudieron verificar las tablas de asistencia:', error);
+		}
+	}
+
+	private async ensureActivityColumns() {
+		const queryRunner = this.dataSource.createQueryRunner();
+		await queryRunner.connect();
+		try {
+			const table = await queryRunner.getTable('activities');
+			if (!table) return;
+
+			const driver = this.dataSource.options.type;
+			if (!table.findColumnByName('activityType')) {
+				await queryRunner.query(
+					driver === 'postgres'
+						? `ALTER TABLE "activities" ADD COLUMN IF NOT EXISTS "activityType" character varying DEFAULT 'individual'`
+						: `ALTER TABLE "activities" ADD COLUMN "activityType" varchar DEFAULT 'individual'`,
+				);
+				this.logger.log('Columna activities.activityType agregada.');
+			}
+
+			if (!table.findColumnByName('isClosed')) {
+				await queryRunner.query(
+					driver === 'postgres'
+						? `ALTER TABLE "activities" ADD COLUMN IF NOT EXISTS "isClosed" boolean DEFAULT false`
+						: `ALTER TABLE "activities" ADD COLUMN "isClosed" boolean DEFAULT 0`,
+				);
+				this.logger.log('Columna activities.isClosed agregada.');
+			}
+		} finally {
+			await queryRunner.release();
 		}
 	}
 

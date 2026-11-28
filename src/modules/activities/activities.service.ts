@@ -107,6 +107,8 @@ export class ActivitiesService {
 				title: sourceActivity.title,
 				classifications: sourceActivity.classifications?.length ? sourceActivity.classifications : [],
 				instructions: sourceActivity.instructions,
+				activityType: sourceActivity.activityType || 'individual',
+				isClosed: false,
 				lesson,
 				institute,
 			});

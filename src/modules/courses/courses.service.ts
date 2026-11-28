@@ -573,16 +573,31 @@ export class CoursesService {
 		}
 
 		if (active === true) {
-			course.groups = course.groups.filter((group) => group.active === true);
+			course.groups = course.groups.filter(
+				(group) =>
+					(group.active == true ||
+						(group.active as any) === 1 ||
+						(group.active as any) === 'true') &&
+					group.exist !== false,
+			);
 		} else if (active === false) {
-			course.groups = course.groups.filter((group) => group.active === false);
+			course.groups = course.groups.filter(
+				(group) =>
+					(!group.active ||
+						(group.active as any) === 0 ||
+						(group.active as any) === 'false') ||
+					group.exist === false,
+			);
 		}
 
 		// Filter usersToGroup within each group to only keep active members matching the year
 		course.groups.forEach((group) => {
 			if (group.usersToGroup) {
 				group.usersToGroup = group.usersToGroup.filter((utg) => {
-					const isActive = utg.active === true;
+					const isActive =
+						utg.active == true ||
+						(utg.active as any) === 1 ||
+						(utg.active as any) === 'true';
 					const matchesYear = year ? utg.year === Number(year) : true;
 					return isActive && matchesYear;
 				});
@@ -652,7 +667,9 @@ export class CoursesService {
 			.innerJoin('userToGroup.group', 'group')
 			.where('group.courseId = :courseId', { courseId: id })
 			.andWhere('userToGroup.year = :year', { year: queryUser.year })
-			.andWhere('userToGroup.active = true');
+			.andWhere('userToGroup.active = true')
+			.andWhere('group.active = true')
+			.andWhere('group.exist = true');
 
 		// Query principal para obtener los usuarios sin grupo
 		const usersWhitoutGroupInSameYear = await this.userToCourseRepository
@@ -660,6 +677,7 @@ export class CoursesService {
 			.innerJoinAndSelect('userToCourse.user', 'user')
 			.where('userToCourse.courseId = :courseId', { courseId: id })
 			.andWhere('userToCourse.year = :year', { year: queryUser.year })
+			.andWhere('userToCourse.active = true')
 			.andWhere(`userToCourse.userId NOT IN (${subQuery.getQuery()})`)
 			.setParameters(subQuery.getParameters())
 			.getMany();

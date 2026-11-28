@@ -3,10 +3,19 @@ import {
 	InternalServerErrorException,
 	NotFoundException,
 	BadRequestException,
+	ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, In } from 'typeorm';
 import { ActivityEvidence } from './activity-evidence.entity';
+import { Activity } from '../activities/activity.entity';
+import { Grade } from '../grades/grade.entity';
+import { StudentCriterionScore } from '../student-criterion-scores/student-criterion-score.entity';
+import { Invitation } from '../invitations/invitation.entity';
+import { User } from '../users/user.entity';
+import { Group } from '../groups/group.entity';
+import { UserToGroup } from '../users/userToGroup.entity';
+import { Role } from '../auth/roles.decorator';
 import { PDFDocument } from 'pdf-lib';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -19,6 +28,20 @@ export class ActivityEvidencesService {
 	constructor(
 		@InjectRepository(ActivityEvidence)
 		private readonly evidenceRepository: Repository<ActivityEvidence>,
+		@InjectRepository(Activity)
+		private readonly activityRepository: Repository<Activity>,
+		@InjectRepository(Grade)
+		private readonly gradeRepository: Repository<Grade>,
+		@InjectRepository(StudentCriterionScore)
+		private readonly studentCriterionScoreRepository: Repository<StudentCriterionScore>,
+		@InjectRepository(Invitation)
+		private readonly invitationRepository: Repository<Invitation>,
+		@InjectRepository(User)
+		private readonly userRepository: Repository<User>,
+		@InjectRepository(Group)
+		private readonly groupRepository: Repository<Group>,
+		@InjectRepository(UserToGroup)
+		private readonly userToGroupRepository: Repository<UserToGroup>,
 	) {
 		if (!fs.existsSync(this.uploadDir)) {
 			fs.mkdirSync(this.uploadDir, { recursive: true });
@@ -30,12 +53,16 @@ export class ActivityEvidencesService {
 		studentId: number,
 		activityId: number,
 		instituteId: number,
+		actor?: User,
+		authCode?: string,
 	): Promise<ActivityEvidence> {
 		const results = await this.processAndSaveEvidenceForStudents(
 			files,
 			[studentId],
 			activityId,
 			instituteId,
+			actor,
+			authCode,
 		);
 		return results[0];
 	}
@@ -45,13 +72,129 @@ export class ActivityEvidencesService {
 		studentIds: number[],
 		activityId: number,
 		instituteId: number,
+		actor?: User,
+		authCode?: string,
 	): Promise<ActivityEvidence[]> {
 		if (!files || files.length === 0) {
-			throw new InternalServerErrorException('No se han proporcionado archivos para la evidencia.');
+			throw new InternalServerErrorException(
+				'No se han proporcionado archivos para la evidencia.',
+			);
+		}
+
+		const activity = await this.activityRepository.findOne({
+			where: { id: activityId },
+			relations: ['lesson', 'lesson.course'],
+		});
+
+		if (!activity) {
+			throw new NotFoundException(
+				`Actividad con ID ${activityId} no encontrada.`,
+			);
+		}
+
+		const isStaff =
+			actor &&
+			[Role.Admin, Role.Director, Role.Coordinator, Role.Teacher].includes(
+				actor.rol as Role,
+			);
+
+		if (!isStaff && actor) {
+			// 1. Verificación de cierre manual de la actividad
+			if (activity.isClosed) {
+				throw new BadRequestException(
+					'La actividad ha sido cerrada por el docente. No se permiten nuevas entregas ni modificaciones de evidencias.',
+				);
+			}
+
+			// 2. Verificación de modalidad (Grupal vs Individual)
+			if (activity.activityType === 'group') {
+				const courseId = activity.lesson?.course?.id;
+				const userGroups = await this.userToGroupRepository.find({
+					where: { user: { id: actor.id }, active: true },
+					relations: [
+						'group',
+						'group.course',
+						'group.usersToGroup',
+						'group.usersToGroup.user',
+					],
+				});
+
+				const matchingUtg = userGroups.find(
+					(utg) =>
+						utg.group &&
+						(!courseId || utg.group.course?.id === courseId) &&
+						utg.group.active,
+				);
+
+				if (matchingUtg && matchingUtg.group) {
+					const memberIds = (matchingUtg.group.usersToGroup || [])
+						.filter((m) => m.active && m.user)
+						.map((m) => m.user.id);
+					if (!memberIds.includes(actor.id)) {
+						memberIds.push(actor.id);
+					}
+					studentIds = memberIds;
+				} else {
+					studentIds = [actor.id];
+				}
+			} else {
+				// Actividad individual: únicamente se sube para el propio estudiante
+				studentIds = [actor.id];
+			}
+
+			// 3. Verificación de calificación existente y autorización
+			const existingGrades = await this.gradeRepository.find({
+				where: {
+					gradableId: activityId,
+					gradableType: 'activity',
+					user: { id: In(studentIds) },
+				},
+			});
+			const hasNumericGrade = existingGrades.some(
+				(g) => g.grade !== null && g.grade !== undefined,
+			);
+
+			const existingScoresCount =
+				await this.studentCriterionScoreRepository.count({
+					where: {
+						activity: { id: activityId },
+						student: { id: In(studentIds) },
+					},
+				});
+
+			const isAlreadyGraded = hasNumericGrade || existingScoresCount > 0;
+
+			if (isAlreadyGraded) {
+				if (!authCode || !authCode.trim()) {
+					throw new BadRequestException(
+						'Esta actividad ya cuenta con calificación registrada. Para realizar correcciones o resubir evidencias, debes ingresar un código de autorización válido proporcionado por tu docente.',
+					);
+				}
+
+				const invitation = await this.invitationRepository.findOne({
+					where: {
+						code: authCode.trim(),
+						valid: true,
+						exist: true,
+					},
+				});
+
+				const isExpired =
+					invitation?.expirationDate &&
+					new Date(invitation.expirationDate).getTime() < Date.now();
+
+				if (!invitation || isExpired) {
+					throw new BadRequestException(
+						'El código de autorización no es válido o ha expirado.',
+					);
+				}
+			}
 		}
 
 		if (!studentIds || studentIds.length === 0) {
-			throw new BadRequestException('Se debe especificar al menos un estudiante.');
+			throw new BadRequestException(
+				'Se debe especificar al menos un estudiante.',
+			);
 		}
 
 		try {
@@ -68,7 +211,9 @@ export class ActivityEvidencesService {
 				} else if (firstFile.path && fs.existsSync(firstFile.path)) {
 					fileBuffer = fs.readFileSync(firstFile.path);
 				} else {
-					throw new InternalServerErrorException('No se pudo leer el archivo adjunto.');
+					throw new InternalServerErrorException(
+						'No se pudo leer el archivo adjunto.',
+					);
 				}
 
 				if (firstFile.path && fs.existsSync(firstFile.path)) {
@@ -79,9 +224,10 @@ export class ActivityEvidencesService {
 					}
 				}
 
-				const finalFilename = studentIds.length > 1
-					? `evidencia_${activityId}_shared_${Date.now()}${firstExt}`
-					: `evidencia_${activityId}_${studentIds[0]}_${Date.now()}${firstExt}`;
+				const finalFilename =
+					studentIds.length > 1
+						? `evidencia_${activityId}_shared_${Date.now()}${firstExt}`
+						: `evidencia_${activityId}_${studentIds[0]}_${Date.now()}${firstExt}`;
 				const finalFilePath = path.join(this.uploadDir, finalFilename);
 				fs.writeFileSync(finalFilePath, fileBuffer);
 
@@ -94,7 +240,11 @@ export class ActivityEvidencesService {
 					});
 
 					if (evidence) {
-						if (evidence.pdfUrl && evidence.pdfUrl !== 'PHYSICAL' && evidence.pdfUrl !== relativeUrl) {
+						if (
+							evidence.pdfUrl &&
+							evidence.pdfUrl !== 'PHYSICAL' &&
+							evidence.pdfUrl !== relativeUrl
+						) {
 							const countUsingOld = await this.evidenceRepository.count({
 								where: { pdfUrl: evidence.pdfUrl },
 							});
@@ -149,7 +299,10 @@ export class ActivityEvidencesService {
 				try {
 					if (ext === '.pdf') {
 						const srcPdf = await PDFDocument.load(fileBuffer);
-						const copiedPages = await mergedPdf.copyPages(srcPdf, srcPdf.getPageIndices());
+						const copiedPages = await mergedPdf.copyPages(
+							srcPdf,
+							srcPdf.getPageIndices(),
+						);
 						copiedPages.forEach((page) => mergedPdf.addPage(page));
 					} else if (['.jpg', '.jpeg', '.png'].includes(ext)) {
 						let embeddedImage;
@@ -159,7 +312,10 @@ export class ActivityEvidencesService {
 							embeddedImage = await mergedPdf.embedJpg(fileBuffer);
 						}
 
-						const page = mergedPdf.addPage([embeddedImage.width, embeddedImage.height]);
+						const page = mergedPdf.addPage([
+							embeddedImage.width,
+							embeddedImage.height,
+						]);
 						page.drawImage(embeddedImage, {
 							x: 0,
 							y: 0,
@@ -168,7 +324,11 @@ export class ActivityEvidencesService {
 						});
 					} else {
 						const page = mergedPdf.addPage([595.28, 841.89]);
-						page.drawText(`Archivo adjunto: ${file.originalname}`, { x: 50, y: 750, size: 16 });
+						page.drawText(`Archivo adjunto: ${file.originalname}`, {
+							x: 50,
+							y: 750,
+							size: 16,
+						});
 					}
 				} catch (fileErr) {
 					console.error(`Error processing file ${file.originalname}:`, fileErr);
@@ -185,9 +345,10 @@ export class ActivityEvidencesService {
 			}
 
 			const pdfBytes = await mergedPdf.save();
-			const finalFilename = studentIds.length > 1
-				? `evidencia_${activityId}_shared_${Date.now()}.pdf`
-				: `evidencia_${activityId}_${studentIds[0]}_${Date.now()}.pdf`;
+			const finalFilename =
+				studentIds.length > 1
+					? `evidencia_${activityId}_shared_${Date.now()}.pdf`
+					: `evidencia_${activityId}_${studentIds[0]}_${Date.now()}.pdf`;
 			const finalFilePath = path.join(this.uploadDir, finalFilename);
 			fs.writeFileSync(finalFilePath, Buffer.from(pdfBytes));
 
@@ -201,7 +362,11 @@ export class ActivityEvidencesService {
 
 				if (evidence) {
 					// If the student previously had an individual or old file, check if others still use it
-					if (evidence.pdfUrl && evidence.pdfUrl !== 'PHYSICAL' && evidence.pdfUrl !== relativeUrl) {
+					if (
+						evidence.pdfUrl &&
+						evidence.pdfUrl !== 'PHYSICAL' &&
+						evidence.pdfUrl !== relativeUrl
+					) {
 						const countUsingOld = await this.evidenceRepository.count({
 							where: { pdfUrl: evidence.pdfUrl },
 						});
@@ -219,7 +384,8 @@ export class ActivityEvidencesService {
 					}
 
 					evidence.pdfUrl = relativeUrl;
-					evidence.filename = files.length === 1 ? files[0].originalname : finalFilename;
+					evidence.filename =
+						files.length === 1 ? files[0].originalname : finalFilename;
 					evidence.createdAt = new Date();
 				} else {
 					evidence = this.evidenceRepository.create({
@@ -227,7 +393,8 @@ export class ActivityEvidencesService {
 						activityId,
 						instituteId,
 						pdfUrl: relativeUrl,
-						filename: files.length === 1 ? files[0].originalname : finalFilename,
+						filename:
+							files.length === 1 ? files[0].originalname : finalFilename,
 					});
 				}
 
@@ -238,7 +405,9 @@ export class ActivityEvidencesService {
 			return savedEvidences;
 		} catch (error) {
 			console.error('Error in processAndSaveEvidenceForStudents:', error);
-			throw new InternalServerErrorException('Error procesando y guardando la evidencia en PDF.');
+			throw new InternalServerErrorException(
+				'Error procesando y guardando la evidencia en PDF.',
+			);
 		}
 	}
 
@@ -260,8 +429,12 @@ export class ActivityEvidencesService {
 			where: { studentId, activityId },
 		});
 
-		const pdfUrlValue = sharedToken ? `PHYSICAL_GROUP_${sharedToken}` : 'PHYSICAL';
-		const filenameValue = sharedToken ? 'Entrega física en equipo' : 'Entrega en físico';
+		const pdfUrlValue = sharedToken
+			? `PHYSICAL_GROUP_${sharedToken}`
+			: 'PHYSICAL';
+		const filenameValue = sharedToken
+			? 'Entrega física en equipo'
+			: 'Entrega en físico';
 
 		if (delivered) {
 			if (existing) {
@@ -297,7 +470,11 @@ export class ActivityEvidencesService {
 		delivered: boolean,
 		isGroup: boolean = false,
 		customSharedToken?: string,
-	): Promise<{ success: boolean; count: number; evidences: ActivityEvidence[] }> {
+	): Promise<{
+		success: boolean;
+		count: number;
+		evidences: ActivityEvidence[];
+	}> {
 		let count = 0;
 		const sharedToken =
 			customSharedToken ||
@@ -322,7 +499,10 @@ export class ActivityEvidencesService {
 		return { success: true, count, evidences };
 	}
 
-	async findByStudentAndActivity(studentId: number, activityId: number): Promise<ActivityEvidence> {
+	async findByStudentAndActivity(
+		studentId: number,
+		activityId: number,
+	): Promise<ActivityEvidence> {
 		return await this.evidenceRepository.findOne({
 			where: { studentId, activityId },
 		});
@@ -331,10 +511,102 @@ export class ActivityEvidencesService {
 	async deleteEvidence(
 		id: number,
 		deleteShared: boolean = false,
+		actor?: User,
+		authCode?: string,
 	): Promise<{ success: boolean; deletedCount: number }> {
 		const evidence = await this.evidenceRepository.findOne({ where: { id } });
 		if (!evidence) {
 			throw new NotFoundException(`Evidencia con ID ${id} no encontrada.`);
+		}
+
+		const isStaff =
+			actor &&
+			[Role.Admin, Role.Director, Role.Coordinator, Role.Teacher].includes(
+				actor.rol as Role,
+			);
+
+		if (!isStaff && actor) {
+			const activity = await this.activityRepository.findOne({
+				where: { id: evidence.activityId },
+				relations: ['lesson', 'lesson.course'],
+			});
+
+			if (activity?.isClosed) {
+				throw new BadRequestException(
+					'La actividad se encuentra cerrada por el docente. No es posible eliminar evidencias.',
+				);
+			}
+
+			// Validar pertenencia: sólo puede eliminar su propia evidencia o la de su grupo
+			if (evidence.studentId !== actor.id) {
+				let belongsToMyGroup = false;
+				if (activity?.activityType === 'group') {
+					const courseId = activity.lesson?.course?.id;
+					const userGroups = await this.userToGroupRepository.find({
+						where: { user: { id: actor.id }, active: true },
+						relations: [
+							'group',
+							'group.course',
+							'group.usersToGroup',
+							'group.usersToGroup.user',
+						],
+					});
+					const matchingUtg = userGroups.find(
+						(utg) =>
+							utg.group &&
+							(!courseId || utg.group.course?.id === courseId) &&
+							utg.group.active,
+					);
+					const memberIds = (matchingUtg?.group?.usersToGroup || [])
+						.filter((m) => m.active && m.user)
+						.map((m) => m.user.id);
+					belongsToMyGroup = memberIds.includes(evidence.studentId);
+				}
+
+				if (!belongsToMyGroup) {
+					throw new ForbiddenException(
+						'No tienes permisos para eliminar la evidencia de otro estudiante.',
+					);
+				}
+			}
+
+			// Validar si ya tiene calificación
+			const existingGrades = await this.gradeRepository.find({
+				where: {
+					gradableId: evidence.activityId,
+					gradableType: 'activity',
+					user: { id: evidence.studentId },
+				},
+			});
+			const hasNumericGrade = existingGrades.some(
+				(g) => g.grade !== null && g.grade !== undefined,
+			);
+			const existingScoresCount =
+				await this.studentCriterionScoreRepository.count({
+					where: {
+						activity: { id: evidence.activityId },
+						student: { id: evidence.studentId },
+					},
+				});
+
+			if (hasNumericGrade || existingScoresCount > 0) {
+				if (!authCode || !authCode.trim()) {
+					throw new BadRequestException(
+						'Esta actividad ya cuenta con calificación registrada. Se requiere un código de autorización válido para retirar la evidencia.',
+					);
+				}
+				const invitation = await this.invitationRepository.findOne({
+					where: { code: authCode.trim(), valid: true, exist: true },
+				});
+				const isExpired =
+					invitation?.expirationDate &&
+					new Date(invitation.expirationDate).getTime() < Date.now();
+				if (!invitation || isExpired) {
+					throw new BadRequestException(
+						'El código de autorización no es válido o ha expirado.',
+					);
+				}
+			}
 		}
 
 		const isPhysical = evidence.pdfUrl.startsWith('PHYSICAL');
@@ -354,7 +626,10 @@ export class ActivityEvidencesService {
 					try {
 						fs.unlinkSync(filePath);
 					} catch (e) {
-						console.error(`Error deleting shared evidence file: ${filePath}`, e);
+						console.error(
+							`Error deleting shared evidence file: ${filePath}`,
+							e,
+						);
 					}
 				}
 			}
@@ -385,5 +660,98 @@ export class ActivityEvidencesService {
 			await this.evidenceRepository.remove(evidence);
 			return { success: true, deletedCount: 1 };
 		}
+	}
+
+	async getActivityDeliveryStatus(activityId: number, actor: User) {
+		const activity = await this.activityRepository.findOne({
+			where: { id: activityId },
+			relations: ['lesson', 'lesson.course'],
+		});
+		if (!activity) {
+			throw new NotFoundException(
+				`Actividad con ID ${activityId} no encontrada.`,
+			);
+		}
+
+		const isStaff =
+			actor &&
+			[Role.Admin, Role.Director, Role.Coordinator, Role.Teacher].includes(
+				actor.rol as Role,
+			);
+
+		let hasGrade = false;
+		let currentGrade: number | null = null;
+		let defaultGroup: any = null;
+		let groupMembers: any[] = [];
+
+		if (actor) {
+			const grades = await this.gradeRepository.find({
+				where: {
+					gradableId: activityId,
+					gradableType: 'activity',
+					user: { id: actor.id },
+				},
+			});
+			const validGrade = grades.find(
+				(g) => g.grade !== null && g.grade !== undefined,
+			);
+			if (validGrade) {
+				hasGrade = true;
+				currentGrade = validGrade.grade;
+			} else {
+				const scoresCount = await this.studentCriterionScoreRepository.count({
+					where: {
+						activity: { id: activityId },
+						student: { id: actor.id },
+					},
+				});
+				hasGrade = scoresCount > 0;
+			}
+
+			const courseId = activity.lesson?.course?.id;
+			if (courseId) {
+				const utgs = await this.userToGroupRepository.find({
+					where: { user: { id: actor.id }, active: true },
+					relations: [
+						'group',
+						'group.course',
+						'group.usersToGroup',
+						'group.usersToGroup.user',
+					],
+				});
+				const match = utgs.find(
+					(u) => u.group && u.group.course?.id === courseId && u.group.active,
+				);
+				if (match?.group) {
+					defaultGroup = {
+						id: match.group.id,
+						name: match.group.name,
+					};
+					groupMembers = (match.group.usersToGroup || [])
+						.filter((m) => m.active && m.user)
+						.map((m) => ({
+							id: m.user.id,
+							name: m.user.name,
+							lastName: m.user.lastName,
+						}));
+				}
+			}
+		}
+
+		const isClosed = !!activity.isClosed;
+		const activityType = activity.activityType || 'individual';
+		const canUpload = isStaff || (!isClosed && !hasGrade);
+
+		return {
+			activityId,
+			isClosed,
+			activityType,
+			hasGrade,
+			grade: currentGrade,
+			canUpload,
+			isStaff: !!isStaff,
+			defaultGroup,
+			groupMembers,
+		};
 	}
 }

@@ -25,6 +25,12 @@ export class Activity {
 	@Column({ type: 'simple-array', nullable: true })
 	classifications: string[];
 
+	@Column({ type: 'varchar', length: 20, default: 'individual' })
+	activityType: 'group' | 'individual';
+
+	@Column({ type: 'boolean', default: false })
+	isClosed: boolean;
+
 	@ManyToOne(() => Lesson, (lesson) => lesson.activities)
 	@JoinColumn({ name: 'lessonId' })
 	lesson: Lesson;

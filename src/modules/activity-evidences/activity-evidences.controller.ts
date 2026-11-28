@@ -17,20 +17,26 @@ import { ApiTags } from '@nestjs/swagger';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { ActivityEvidencesService } from './activity-evidences.service';
 import { Response } from 'express';
+import { Auth, User } from 'src/common/decorators';
+import { User as UserEntity } from '../users/user.entity';
+import { Role, Roles } from '../auth/roles.decorator';
 
 @ApiTags('Activity Evidences')
 @Controller('activity-evidences')
 export class ActivityEvidencesController {
 	constructor(private readonly evidencesService: ActivityEvidencesService) {}
 
+	@Auth()
 	@Post('upload')
 	@UseInterceptors(FilesInterceptor('files'))
 	async uploadEvidence(
 		@UploadedFiles() files: Express.Multer.File[],
+		@User() user: UserEntity,
 		@Body('studentId') studentIdStr?: string,
 		@Body('studentIds') studentIdsRaw?: any,
 		@Body('activityId') activityIdStr?: string,
 		@Body('instituteId') instituteIdStr?: string,
+		@Body('authCode') authCode?: string,
 	) {
 		let studentIds: number[] = [];
 
@@ -59,12 +65,19 @@ export class ActivityEvidencesController {
 			}
 		}
 
-		const activityId = parseInt(activityIdStr, 10);
-		const instituteId = parseInt(instituteIdStr, 10);
+		if (studentIds.length === 0 && user?.id) {
+			studentIds = [user.id];
+		}
 
-		if (studentIds.length === 0 || isNaN(activityId) || isNaN(instituteId)) {
+		const activityId = parseInt(activityIdStr, 10);
+		let instituteId = parseInt(instituteIdStr, 10);
+		if (isNaN(instituteId)) {
+			instituteId = user?.institute?.id || 1;
+		}
+
+		if (studentIds.length === 0 || isNaN(activityId)) {
 			throw new BadRequestException(
-				'studentId o studentIds, activityId y instituteId deben ser valores válidos.',
+				'studentId o studentIds y activityId deben ser valores válidos.',
 			);
 		}
 
@@ -77,6 +90,8 @@ export class ActivityEvidencesController {
 			studentIds,
 			activityId,
 			instituteId,
+			user,
+			authCode,
 		);
 
 		return {
@@ -86,11 +101,23 @@ export class ActivityEvidencesController {
 		};
 	}
 
+	@Auth()
+	@Get('status/:activityId')
+	async getActivityDeliveryStatus(
+		@Param('activityId', ParseIntPipe) activityId: number,
+		@User() user: UserEntity,
+	) {
+		return await this.evidencesService.getActivityDeliveryStatus(activityId, user);
+	}
+
+	@Auth()
 	@Get('activity/:activityId')
 	async getEvidencesByActivity(@Param('activityId', ParseIntPipe) activityId: number) {
 		return await this.evidencesService.findByActivity(activityId);
 	}
 
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
+	@Auth()
 	@Post('physical')
 	async setPhysicalDelivery(
 		@Body('studentId') studentId: number,
@@ -108,6 +135,8 @@ export class ActivityEvidencesController {
 		);
 	}
 
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
+	@Auth()
 	@Post('physical-bulk')
 	async setBulkPhysicalDelivery(
 		@Body('studentIds') studentIds: number[],
@@ -127,6 +156,7 @@ export class ActivityEvidencesController {
 		);
 	}
 
+	@Auth()
 	@Get('activity/:activityId/student/:studentId')
 	async getEvidenceByStudentAndActivity(
 		@Param('activityId', ParseIntPipe) activityId: number,
@@ -136,14 +166,22 @@ export class ActivityEvidencesController {
 		return evidence || { message: 'Sin evidencia registrada', evidence: null };
 	}
 
+	@Auth()
 	@Delete(':id')
 	async deleteEvidence(
 		@Param('id', ParseIntPipe) id: number,
 		@Query('deleteShared') deleteSharedStr: string,
+		@Query('authCode') authCode: string,
+		@User() user: UserEntity,
 		@Res() res: Response,
 	) {
 		const deleteShared = deleteSharedStr === 'true';
-		const result = await this.evidencesService.deleteEvidence(id, deleteShared);
+		const result = await this.evidencesService.deleteEvidence(
+			id,
+			deleteShared,
+			user,
+			authCode,
+		);
 		return res.status(HttpStatus.OK).json(result);
 	}
 }

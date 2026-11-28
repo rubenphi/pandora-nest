@@ -387,7 +387,7 @@ export class UsersService {
 
 					user: { id },
 				},
-				relations: ['group'],
+				relations: ['group', 'group.course'],
 			});
 		} else {
 			throw new ForbiddenException('userId is required');
@@ -438,6 +438,7 @@ export class UsersService {
 		const actualGroup: UserToGroup =
 			await this.userToGroupsRepository.findOneBy({
 				user: { id: userToGroup.userId },
+				year: userToGroup.year,
 				active: true,
 			});
 

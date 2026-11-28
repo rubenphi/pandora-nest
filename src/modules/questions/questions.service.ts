@@ -83,6 +83,7 @@ export class QuestionsService {
 					'quiz',
 					'quiz.lesson',
 					'quiz.lesson.period',
+					'quiz.lesson.course',
 				],
 			})
 			.catch(() => {
@@ -276,9 +277,15 @@ export class QuestionsService {
 					'answers',
 					'answers.option',
 					'answers.group',
+					'answers.group.usersToGroup',
+					'answers.group.usersToGroup.user',
 					'answers.user',
+					'answers.user.groups',
+					'answers.user.groups.group',
 					'institute',
 					'quiz',
+					'quiz.lesson',
+					'quiz.lesson.course',
 				],
 				where: { id },
 			})

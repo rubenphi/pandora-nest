@@ -121,38 +121,67 @@ export class GroupsService {
 		groupDto: UpdateGroupDto,
 		user: User,
 	): Promise<Group> {
-		if (user.rol !== Role.Admin && user.institute.id !== groupDto.instituteId) {
+		const existingGroup: Group = await this.groupRepository
+			.findOneOrFail({
+				where: { id },
+				relations: ['course', 'institute'],
+			})
+			.catch(() => {
+				throw new NotFoundException(
+					'The group you want to update does not exist',
+				);
+			});
+
+		const instituteId = groupDto.instituteId ?? existingGroup.institute?.id;
+		if (user.rol !== Role.Admin && user.institute.id !== instituteId) {
 			throw new ForbiddenException('You are not allowed to update this group');
 		}
-		const course: Course = await this.courseRepository
-			.findOneOrFail({
-				where: { id: groupDto.courseId },
-			})
-			.catch(() => {
-				throw new NotFoundException('Course not found');
-			});
-		const institute: Institute = await this.instituteRepository
-			.findOneOrFail({
-				where: { id: groupDto.instituteId },
-			})
-			.catch(() => {
-				throw new NotFoundException('Institute not found');
-			});
+
+		let course = existingGroup.course;
+		if (groupDto.courseId && groupDto.courseId !== existingGroup.course?.id) {
+			course = await this.courseRepository
+				.findOneOrFail({
+					where: { id: groupDto.courseId },
+				})
+				.catch(() => {
+					throw new NotFoundException('Course not found');
+				});
+		}
+
+		let institute = existingGroup.institute;
+		if (groupDto.instituteId && groupDto.instituteId !== existingGroup.institute?.id) {
+			institute = await this.instituteRepository
+				.findOneOrFail({
+					where: { id: groupDto.instituteId },
+				})
+				.catch(() => {
+					throw new NotFoundException('Institute not found');
+				});
+		}
 
 		const group: Group = await this.groupRepository.preload({
 			id: id,
-			name: groupDto.name,
+			name: groupDto.name ?? existingGroup.name,
 			institute,
 			course,
-			year: groupDto.year,
-			exist: groupDto.exist,
-			active: groupDto.active,
+			year: groupDto.year ?? existingGroup.year,
+			exist: groupDto.exist !== undefined ? groupDto.exist : existingGroup.exist,
+			active: groupDto.active !== undefined ? groupDto.active : existingGroup.active,
 		});
 		if (!group) {
 			throw new NotFoundException(
 				'The group you want to update does not exist',
 			);
 		}
+
+		// Si el grupo se está desactivando o marcando como inexistente, desactivar membresías
+		if (group.active === false || group.exist === false) {
+			await this.userToGroupRepository.update(
+				{ group: { id: group.id } },
+				{ active: false },
+			);
+		}
+
 		return this.groupRepository.save(group);
 	}
 
@@ -160,13 +189,31 @@ export class GroupsService {
 		const group: Group = await this.groupRepository
 			.findOneOrFail({
 				where: { id },
+				relations: ['answers', 'usersToGroup'],
 			})
 			.catch(() => {
 				throw new NotFoundException(
 					'The group you want to delete does not exist',
 				);
 			});
-		this.groupRepository.remove(group);
+
+		// Desactivar todas las membresías activas de este grupo
+		await this.userToGroupRepository.update(
+			{ group: { id: group.id } },
+			{ active: false },
+		);
+
+		// Si tiene respuestas o usuarios vinculados históricamente, hacer soft-delete
+		if (
+			(group.answers && group.answers.length > 0) ||
+			(group.usersToGroup && group.usersToGroup.length > 0)
+		) {
+			group.active = false;
+			group.exist = false;
+			await this.groupRepository.save(group);
+		} else {
+			await this.groupRepository.remove(group);
+		}
 	}
 	async getAnswersByGroup(id: number, user: User): Promise<Answer[]> {
 		const group: Group = await this.groupRepository
@@ -252,9 +299,9 @@ export class GroupsService {
 
 		const usersToGroup: UserToGroup[] = await Promise.all(
 			usersToAdd.map(async (userToAdd) => {
-				// Deactivate all other active groups for this user
+				// Deactivate all other active groups for this user in the same year
 				await this.userToGroupRepository.update(
-					{ user: { id: userToAdd.userId } },
+					{ user: { id: userToAdd.userId }, year: userToAdd.year },
 					{ active: false },
 				);
 

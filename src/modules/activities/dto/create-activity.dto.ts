@@ -1,4 +1,5 @@
 import {
+	IsBoolean,
 	IsEnum,
 	IsNotEmpty,
 	IsNumber,
@@ -31,4 +32,14 @@ export class CreateActivityDto {
 	@IsOptional()
 	@IsEnum(['knowledge', 'execution', 'behavior'], { each: true })
 	classifications?: ('knowledge' | 'execution' | 'behavior')[];
+
+	@ApiProperty({ enum: ['group', 'individual'], required: false, default: 'individual' })
+	@IsOptional()
+	@IsEnum(['group', 'individual'])
+	activityType?: 'group' | 'individual';
+
+	@ApiProperty({ required: false, default: false })
+	@IsOptional()
+	@IsBoolean()
+	isClosed?: boolean;
 }
