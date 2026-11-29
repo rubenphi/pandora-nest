@@ -28,6 +28,83 @@ import { UserToCourse } from '../users/userToCourse.entity';
 import { UserToGroup } from '../users/userToGroup.entity';
 import { StudentCriterionScore } from '../student-criterion-scores/student-criterion-score.entity';
 
+export interface DimensionWeights {
+	saber: number;
+	hacer: number;
+	ser: number;
+}
+
+export interface LetterGradeItem {
+	letter: string;
+	minPercentage: number;
+	passing: boolean;
+	description?: string;
+}
+
+export interface GradingScaleConfig {
+	type: 'numeric' | 'letter';
+	min: number;
+	max: number;
+	passingGrade: number;
+	decimals: number;
+	letterGrades?: LetterGradeItem[];
+}
+
+export interface PerformanceLevel {
+	min: number;
+	max: number;
+	label: string;
+	color: string;
+}
+
+export interface PerformanceLevelsConfig {
+	superior: PerformanceLevel;
+	alto: PerformanceLevel;
+	basico: PerformanceLevel;
+	bajo: PerformanceLevel;
+}
+
+export interface RecoveryLimitsConfig {
+	maxReinforcementGrade: number; // Nota máxima para actividades/promedio de refuerzo (default 4.0)
+	maxRemedialGrade: number;      // Nota máxima para actividades/promedio de nivelación (default 4.0)
+}
+
+export interface AcademicYearConfig {
+	dimensionWeights?: DimensionWeights;
+	gradingScale?: GradingScaleConfig;
+	performanceLevels?: PerformanceLevelsConfig;
+	recoveryLimits?: RecoveryLimitsConfig;
+}
+
+export interface AcademicConfig extends AcademicYearConfig {
+	historyByYear?: Record<string, AcademicYearConfig>;
+}
+
+export const DEFAULT_ACADEMIC_CONFIG: AcademicConfig = {
+	dimensionWeights: {
+		saber: 33.33,
+		hacer: 33.33,
+		ser: 33.34,
+	},
+	recoveryLimits: {
+		maxReinforcementGrade: 4.0,
+		maxRemedialGrade: 4.0,
+	},
+	gradingScale: {
+		type: 'numeric',
+		min: 1.0,
+		max: 5.0,
+		passingGrade: 3.0,
+		decimals: 1,
+	},
+	performanceLevels: {
+		bajo: { min: 1.0, max: 2.9, label: 'Desempeño Bajo', color: '#ef4444' },
+		basico: { min: 3.0, max: 3.9, label: 'Desempeño Básico', color: '#f59e0b' },
+		alto: { min: 4.0, max: 4.5, label: 'Desempeño Alto', color: '#10b981' },
+		superior: { min: 4.6, max: 5.0, label: 'Desempeño Superior', color: '#059669' },
+	},
+};
+
 @Entity()
 export class Institute {
 	@PrimaryGeneratedColumn('increment')
@@ -71,6 +148,8 @@ export class Institute {
 	@ManyToOne(() => User, (user) => user.institute, { onDelete: 'CASCADE' })
 	@JoinColumn({ name: 'userId' })
 	owner: User;
+	@Column({ type: 'simple-json', nullable: true })
+	academicConfig?: AcademicConfig | null;
 	@Column({ nullable: false })
 	exist: boolean;
 	@CreateDateColumn()

@@ -28,6 +28,17 @@ export class GradesController {
 		return this.gradesService.findAll(queryGrades);
 	}
 
+	@Get('stats/count-by-year')
+	countGradesByYear(
+		@Query('instituteId') instituteId: number,
+		@Query('year') year: number,
+	) {
+		return this.gradesService.countGradesByYear(
+			Number(instituteId),
+			Number(year),
+		);
+	}
+
 	@Get('averages')
 	getStudentAverages(
 		@Query('courseId') courseId: number,

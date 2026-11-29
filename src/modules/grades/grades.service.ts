@@ -6,7 +6,7 @@ import {
 import { CreateGradeDto } from './dto/create-grade.dto';
 import { UpdateGradeDto } from './dto/update-grade.dto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between, In, Brackets } from 'typeorm';
+import { Repository, Between, In, Brackets, Not, IsNull } from 'typeorm';
 import {
 	AuditClassification,
 	EvaluationStatus,
@@ -525,6 +525,44 @@ export class GradesService {
 			studentId: parseInt(g.studentId),
 			average: parseFloat(g.average),
 		}));
+	}
+
+	async countGradesByYear(
+		instituteId: number,
+		year: number,
+	): Promise<{ count: number; hasGrades: boolean }> {
+		if (!instituteId || !year) {
+			return { count: 0, hasGrades: false };
+		}
+		const quizIds = (
+			await this.quizRepository.find({
+				where: { lesson: { year, course: { institute: { id: instituteId } } } },
+				select: { id: true },
+			})
+		).map((q) => q.id);
+
+		const activityIds = (
+			await this.activityRepository.find({
+				where: { lesson: { year, course: { institute: { id: instituteId } } } },
+				select: { id: true },
+			})
+		).map((a) => a.id);
+
+		const allIds = [...quizIds, ...activityIds];
+		if (allIds.length === 0) {
+			return { count: 0, hasGrades: false };
+		}
+
+		const count = await this.gradeRepository.count({
+			where: {
+				institute: { id: instituteId },
+				exist: true,
+				grade: Not(IsNull()),
+				gradableId: In(allIds),
+			},
+		});
+
+		return { count, hasGrades: count > 0 };
 	}
 
 	async getCourseAudit(

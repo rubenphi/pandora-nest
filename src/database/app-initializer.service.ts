@@ -109,6 +109,33 @@ export class AppInitializerService implements OnApplicationBootstrap {
 		} catch (error) {
 			this.logger.warn('No se pudieron verificar las tablas de asistencia:', error);
 		}
+
+		try {
+			await this.ensureInstituteColumns();
+		} catch (error) {
+			this.logger.warn('No se pudieron verificar las columnas de institute:', error);
+		}
+	}
+
+	private async ensureInstituteColumns() {
+		const queryRunner = this.dataSource.createQueryRunner();
+		await queryRunner.connect();
+		try {
+			const table = await queryRunner.getTable('institute');
+			if (!table) return;
+
+			const driver = this.dataSource.options.type;
+			if (!table.findColumnByName('academicConfig')) {
+				await queryRunner.query(
+					driver === 'postgres'
+						? `ALTER TABLE "institute" ADD COLUMN IF NOT EXISTS "academicConfig" text`
+						: `ALTER TABLE "institute" ADD COLUMN "academicConfig" text`,
+				);
+				this.logger.log('Columna institute.academicConfig agregada.');
+			}
+		} finally {
+			await queryRunner.release();
+		}
 	}
 
 	private async ensureActivityColumns() {

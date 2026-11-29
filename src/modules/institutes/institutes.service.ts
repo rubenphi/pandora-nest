@@ -86,11 +86,12 @@ export class InstitutesService {
 				'You are not allowed to update this institute',
 			);
 
-		const institute: Institute = await this.instituteRepository.preload({
-			id: id,
-			name: instituteDto.name,
-			exist: instituteDto.exist,
-		});
+		const updateData: any = { id };
+		if (instituteDto.name !== undefined) updateData.name = instituteDto.name;
+		if (instituteDto.exist !== undefined) updateData.exist = instituteDto.exist;
+		if (instituteDto.academicConfig !== undefined) updateData.academicConfig = instituteDto.academicConfig;
+
+		const institute: Institute = await this.instituteRepository.preload(updateData);
 		if (!institute) {
 			throw new NotFoundException(
 				'The institute you want to update does not exist',
