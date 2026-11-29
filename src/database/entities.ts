@@ -14,6 +14,8 @@ import { Institute } from '../modules/institutes/institute.entity';
 import { Invitation } from '../modules/invitations/invitation.entity';
 import { LessonItem } from '../modules/lesson-items/lesson-item.entity';
 import { Lesson } from '../modules/lessons/lesson.entity';
+import { LessonPlan } from '../modules/lesson-plans/lesson-plan.entity';
+import { LessonPlanTemplate } from '../modules/lesson-plans/lesson-plan-template.entity';
 import { Material } from '../modules/materials/material.entity';
 import { Option } from '../modules/options/option.entity';
 import { Period } from '../modules/periods/period.entity';
@@ -51,6 +53,8 @@ export const entities = [
 	Invitation,
 	LessonItem,
 	Lesson,
+	LessonPlan,
+	LessonPlanTemplate,
 	Material,
 	Option,
 	Period,

@@ -111,6 +111,12 @@ export class AppInitializerService implements OnApplicationBootstrap {
 		}
 
 		try {
+			await this.ensureLessonPlanTables();
+		} catch (error) {
+			this.logger.warn('No se pudieron verificar las tablas de lesson plans:', error);
+		}
+
+		try {
 			await this.ensureInstituteColumns();
 		} catch (error) {
 			this.logger.warn('No se pudieron verificar las columnas de institute:', error);
@@ -515,6 +521,75 @@ export class AppInitializerService implements OnApplicationBootstrap {
 					"updatedAt" datetime NOT NULL DEFAULT (datetime('now')),
 					CONSTRAINT "FK_att_record_session" FOREIGN KEY ("sessionId") REFERENCES "attendance_sessions" ("id") ON DELETE CASCADE,
 					CONSTRAINT "FK_att_record_student" FOREIGN KEY ("studentId") REFERENCES "user" ("id") ON DELETE CASCADE
+				);
+			`);
+		}
+	}
+
+	private async ensureLessonPlanTables() {
+		const isPostgres = this.dataSource.options.type === 'postgres';
+		if (isPostgres) {
+			await this.dataSource.query(`
+				CREATE TABLE IF NOT EXISTS "lesson_plan_templates" (
+					"id" SERIAL PRIMARY KEY,
+					"title" varchar(255) NOT NULL DEFAULT 'Formato General de Planeación',
+					"version" integer NOT NULL,
+					"year" integer NOT NULL,
+					"isActive" boolean NOT NULL DEFAULT true,
+					"schema" jsonb NOT NULL,
+					"instituteId" integer,
+					"createdById" integer,
+					"createdAt" TIMESTAMP NOT NULL DEFAULT now(),
+					"updatedAt" TIMESTAMP NOT NULL DEFAULT now(),
+					CONSTRAINT "FK_lp_template_institute" FOREIGN KEY ("instituteId") REFERENCES "institute" ("id") ON DELETE CASCADE,
+					CONSTRAINT "FK_lp_template_createdBy" FOREIGN KEY ("createdById") REFERENCES "user" ("id") ON DELETE SET NULL
+				);
+			`);
+			await this.dataSource.query(`
+				CREATE TABLE IF NOT EXISTS "lesson_plans" (
+					"id" SERIAL PRIMARY KEY,
+					"lessonId" integer NOT NULL UNIQUE,
+					"templateId" integer NOT NULL,
+					"data" jsonb NOT NULL,
+					"schemaSnapshot" jsonb,
+					"teacherId" integer,
+					"createdAt" TIMESTAMP NOT NULL DEFAULT now(),
+					"updatedAt" TIMESTAMP NOT NULL DEFAULT now(),
+					CONSTRAINT "FK_lp_lesson" FOREIGN KEY ("lessonId") REFERENCES "lesson" ("id") ON DELETE CASCADE,
+					CONSTRAINT "FK_lp_template" FOREIGN KEY ("templateId") REFERENCES "lesson_plan_templates" ("id") ON DELETE CASCADE,
+					CONSTRAINT "FK_lp_teacher" FOREIGN KEY ("teacherId") REFERENCES "user" ("id") ON DELETE SET NULL
+				);
+			`);
+		} else {
+			await this.dataSource.query(`
+				CREATE TABLE IF NOT EXISTS "lesson_plan_templates" (
+					"id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+					"title" varchar NOT NULL DEFAULT 'Formato General de Planeación',
+					"version" integer NOT NULL,
+					"year" integer NOT NULL,
+					"isActive" boolean NOT NULL DEFAULT (1),
+					"schema" text NOT NULL,
+					"instituteId" integer,
+					"createdById" integer,
+					"createdAt" datetime NOT NULL DEFAULT (datetime('now')),
+					"updatedAt" datetime NOT NULL DEFAULT (datetime('now')),
+					CONSTRAINT "FK_lp_template_institute" FOREIGN KEY ("instituteId") REFERENCES "institute" ("id") ON DELETE CASCADE,
+					CONSTRAINT "FK_lp_template_createdBy" FOREIGN KEY ("createdById") REFERENCES "user" ("id") ON DELETE SET NULL
+				);
+			`);
+			await this.dataSource.query(`
+				CREATE TABLE IF NOT EXISTS "lesson_plans" (
+					"id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+					"lessonId" integer NOT NULL UNIQUE,
+					"templateId" integer NOT NULL,
+					"data" text NOT NULL,
+					"schemaSnapshot" text,
+					"teacherId" integer,
+					"createdAt" datetime NOT NULL DEFAULT (datetime('now')),
+					"updatedAt" datetime NOT NULL DEFAULT (datetime('now')),
+					CONSTRAINT "FK_lp_lesson" FOREIGN KEY ("lessonId") REFERENCES "lesson" ("id") ON DELETE CASCADE,
+					CONSTRAINT "FK_lp_template" FOREIGN KEY ("templateId") REFERENCES "lesson_plan_templates" ("id") ON DELETE CASCADE,
+					CONSTRAINT "FK_lp_teacher" FOREIGN KEY ("teacherId") REFERENCES "user" ("id") ON DELETE SET NULL
 				);
 			`);
 		}
