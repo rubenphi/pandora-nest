@@ -371,7 +371,41 @@ export class UsersService {
 				},
 				relations: ['course', 'course.courseAreas', 'course.courseAreas.area'],
 			});
-			return assignments.filter((assignment) => Boolean(assignment.course));
+
+			const year =
+				queryCourses.year !== undefined && queryCourses.year !== null
+					? Number(queryCourses.year)
+					: undefined;
+
+			return assignments
+				.filter((assignment) => Boolean(assignment.course))
+				.map((assignment) => {
+					const courseAreas = assignment.course?.courseAreas ?? [];
+					const filtered = courseAreas.filter((ca) => {
+						if (year === undefined || Number.isNaN(year)) {
+							return ca.active !== false;
+						}
+						const startYear = ca.start_date
+							? new Date(ca.start_date).getFullYear()
+							: undefined;
+						const endYear = ca.end_date
+							? new Date(ca.end_date).getFullYear()
+							: undefined;
+						if (startYear !== undefined && year < startYear) return false;
+						if (endYear !== undefined && year > endYear) return false;
+						return true;
+					});
+
+					const seen = new Set<number>();
+					assignment.course.courseAreas = filtered.filter((ca) => {
+						const areaId = ca.area?.id;
+						if (!areaId || seen.has(areaId)) return false;
+						seen.add(areaId);
+						return true;
+					});
+
+					return assignment;
+				});
 		} else {
 			throw new ForbiddenException('userId is required');
 		}

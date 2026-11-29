@@ -28,6 +28,8 @@ import { Option } from '../options/option.entity';
 import { Material } from '../materials/material.entity';
 import { CourseAccessService } from 'src/common/authorization/course-access.service';
 import { UserToCourse } from '../users/userToCourse.entity';
+import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
+import { IsNull } from 'typeorm';
 
 @Injectable()
 export class LessonsService {
@@ -52,6 +54,8 @@ export class LessonsService {
 		private readonly courseAccessService: CourseAccessService,
 		@InjectRepository(UserToCourse)
 		private readonly userToCourseRepository: Repository<UserToCourse>,
+		@InjectRepository(CourseAreaTeacher)
+		private readonly courseAreaTeacherRepository: Repository<CourseAreaTeacher>,
 	) {}
 
 	private async getAllowedCourseIds(user: User): Promise<number[] | null> {
@@ -60,7 +64,22 @@ export class LessonsService {
 			where: { user: { id: user.id }, active: true },
 			relations: ['course'],
 		});
-		return userCourses.map((userCourse) => userCourse.course?.id);
+		const ids = new Set(
+			userCourses.map((uc) => uc.course?.id).filter((id): id is number => !!id),
+		);
+		if (user.rol === Role.Teacher) {
+			const assignments = await this.courseAreaTeacherRepository.find({
+				where: [
+					{ teacher: { id: user.id }, active: true },
+					{ teacher: { id: user.id }, active: true, year: IsNull() },
+				],
+				relations: ['course'],
+			});
+			for (const a of assignments) {
+				if (a.course?.id) ids.add(a.course.id);
+			}
+		}
+		return Array.from(ids);
 	}
 
 	async getLessons(queryLesson: QueryLessonDto, user: User): Promise<Lesson[]> {

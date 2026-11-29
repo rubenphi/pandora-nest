@@ -1,0 +1,27 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { Observation } from './observation.entity';
+import { ObservationDescargo } from './descargo.entity';
+import { ObservationsService } from './observations.service';
+import { ObservationsController } from './observations.controller';
+import { Area } from '../areas/area.entity';
+import { Course } from '../courses/course.entity';
+import { User } from '../users/user.entity';
+import { Invitation } from '../invitations/invitation.entity';
+
+@Module({
+	imports: [
+		TypeOrmModule.forFeature([
+			Observation,
+			ObservationDescargo,
+			Area,
+			Course,
+			User,
+			Invitation,
+		]),
+	],
+	controllers: [ObservationsController],
+	providers: [ObservationsService],
+	exports: [ObservationsService],
+})
+export class ObservationsModule {}

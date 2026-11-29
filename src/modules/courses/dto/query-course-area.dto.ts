@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsString, IsBoolean, IsOptional, IsInt } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional } from 'class-validator';
 
 export class QueryCourseAreaDto {
 	@ApiProperty({
@@ -8,8 +8,10 @@ export class QueryCourseAreaDto {
 		required: false,
 	})
 	@IsOptional()
-	@IsString()
+	@Type(() => Number)
+	@IsInt()
 	readonly areaId?: number;
+
 	@ApiProperty({
 		description: 'Search area if exist or not',
 		required: false,
@@ -17,8 +19,17 @@ export class QueryCourseAreaDto {
 	@IsOptional()
 	@Transform(({ value }) => {
 		if (value === undefined || value === null || value === '') return undefined;
-		return [true, 'enabled', 'true'].indexOf(value) > -1;
+		return [true, 'enabled', 'true', 1, '1'].indexOf(value) > -1;
 	})
 	@IsBoolean()
 	readonly active?: boolean;
+
+	@ApiProperty({
+		description: 'Filter areas effective for a given year',
+		required: false,
+	})
+	@IsOptional()
+	@Type(() => Number)
+	@IsInt()
+	readonly year?: number;
 }

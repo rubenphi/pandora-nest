@@ -1,4 +1,4 @@
-import {
+﻿import {
 	ForbiddenException,
 	Injectable,
 	NotFoundException,
@@ -18,6 +18,8 @@ import { AddUserToGroupDto } from './dto/add-user.dto';
 import { RemoveUserFromGroupDto } from './dto/remove-users.dto';
 import { UpdateUserFromGroupDto } from './dto/update-users.dto';
 import { UserToCourse } from '../users/userToCourse.entity';
+import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
+import { IsNull } from 'typeorm';
 
 @Injectable()
 export class GroupsService {
@@ -32,9 +34,26 @@ export class GroupsService {
 		private readonly userToGroupRepository: Repository<UserToGroup>,
 		@InjectRepository(UserToCourse)
 		private readonly userToCourseRepository: Repository<UserToCourse>,
+		@InjectRepository(CourseAreaTeacher)
+		private readonly courseAreaTeacherRepository: Repository<CourseAreaTeacher>,
 		@InjectRepository(Institute)
 		private readonly instituteRepository: Repository<Institute>,
 	) {}
+
+	private async hasTeacherCourseAccess(userId: number, courseId: number) {
+		const count = await this.courseAreaTeacherRepository.count({
+			where: [
+				{ teacher: { id: userId }, course: { id: courseId }, active: true },
+				{
+					teacher: { id: userId },
+					course: { id: courseId },
+					active: true,
+					year: IsNull(),
+				},
+			],
+		});
+		return count > 0;
+	}
 
 	async getGroups(queryGroup: QueryGroupDto, user: User): Promise<Group[]> {
 		if (queryGroup) {
@@ -73,7 +92,7 @@ export class GroupsService {
 		if (user.rol !== Role.Admin && user.institute.id !== group.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this group');
 		}
-		if (user.rol === Role.Student) {
+				if (user.rol === Role.Student) {
 			const isStudentEnrolled = await this.userToCourseRepository.count({
 				where: {
 					user: { id: user.id },
@@ -82,6 +101,11 @@ export class GroupsService {
 				},
 			});
 			if (isStudentEnrolled === 0) {
+				throw new ForbiddenException('You are not allowed to see this group');
+			}
+		} else if (user.rol === Role.Teacher) {
+			const allowed = await this.hasTeacherCourseAccess(user.id, group.course.id);
+			if (!allowed) {
 				throw new ForbiddenException('You are not allowed to see this group');
 			}
 		}
@@ -174,7 +198,7 @@ export class GroupsService {
 			);
 		}
 
-		// Si el grupo se está desactivando o marcando como inexistente, desactivar membresías
+		// Si el grupo se estÃ¡ desactivando o marcando como inexistente, desactivar membresÃ­as
 		if (group.active === false || group.exist === false) {
 			await this.userToGroupRepository.update(
 				{ group: { id: group.id } },
@@ -197,13 +221,13 @@ export class GroupsService {
 				);
 			});
 
-		// Desactivar todas las membresías activas de este grupo
+		// Desactivar todas las membresÃ­as activas de este grupo
 		await this.userToGroupRepository.update(
 			{ group: { id: group.id } },
 			{ active: false },
 		);
 
-		// Si tiene respuestas o usuarios vinculados históricamente, hacer soft-delete
+		// Si tiene respuestas o usuarios vinculados histÃ³ricamente, hacer soft-delete
 		if (
 			(group.answers && group.answers.length > 0) ||
 			(group.usersToGroup && group.usersToGroup.length > 0)
@@ -227,7 +251,7 @@ export class GroupsService {
 		if (user.rol !== Role.Admin && user.institute.id !== group.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this group');
 		}
-		if (user.rol === Role.Student) {
+				if (user.rol === Role.Student) {
 			const isStudentEnrolled = await this.userToCourseRepository.count({
 				where: {
 					user: { id: user.id },
@@ -236,6 +260,11 @@ export class GroupsService {
 				},
 			});
 			if (isStudentEnrolled === 0) {
+				throw new ForbiddenException('You are not allowed to see this group');
+			}
+		} else if (user.rol === Role.Teacher) {
+			const allowed = await this.hasTeacherCourseAccess(user.id, group.course.id);
+			if (!allowed) {
 				throw new ForbiddenException('You are not allowed to see this group');
 			}
 		}
@@ -258,7 +287,7 @@ export class GroupsService {
 		if (user.rol !== Role.Admin && user.institute.id !== group.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this group');
 		}
-		if (user.rol === Role.Student) {
+				if (user.rol === Role.Student) {
 			const isStudentEnrolled = await this.userToCourseRepository.count({
 				where: {
 					user: { id: user.id },
@@ -267,6 +296,11 @@ export class GroupsService {
 				},
 			});
 			if (isStudentEnrolled === 0) {
+				throw new ForbiddenException('You are not allowed to see this group');
+			}
+		} else if (user.rol === Role.Teacher) {
+			const allowed = await this.hasTeacherCourseAccess(user.id, group.course.id);
+			if (!allowed) {
 				throw new ForbiddenException('You are not allowed to see this group');
 			}
 		}
@@ -406,3 +440,4 @@ export class GroupsService {
 		return userToRemoveFromGroup;
 	}
 }
+

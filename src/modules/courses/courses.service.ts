@@ -5,7 +5,7 @@ import {
 	NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 
 import { Course } from './course.entity';
 import { Area } from '../areas/area.entity';
@@ -30,6 +30,7 @@ import { UserToGroup } from '../users/userToGroup.entity';
 import { CourseAreaTeacher } from './course-area-teacher.entity';
 import { AssignAreaTeacherDto } from './dto/assign-area-teacher.dto';
 import { CourseArea } from './course-area.entity'; // New import
+import { CourseAccessService } from 'src/common/authorization/course-access.service';
 
 @Injectable()
 export class CoursesService {
@@ -50,22 +51,52 @@ export class CoursesService {
 		private readonly courseAreaTeacherRepository: Repository<CourseAreaTeacher>,
 		@InjectRepository(CourseArea) // New repository injection
 		private readonly courseAreaRepository: Repository<CourseArea>,
+		private readonly courseAccessService: CourseAccessService,
 	) {}
 
-	private async isStudentEnrolledInCourse(
+	private async isTeacherAssignedToCourse(
 		userId: number,
 		courseId: number,
+		year?: number,
 	): Promise<boolean> {
-		const userCourses: UserToCourse[] = await this.userToCourseRepository.find({
-			where: { user: { id: userId }, active: true },
-			relations: ['course'],
+		const where: any =
+			year !== undefined && year !== null
+				? [
+						{ teacher: { id: userId }, course: { id: courseId }, year, active: true },
+						{
+							teacher: { id: userId },
+							course: { id: courseId },
+							year: IsNull(),
+							active: true,
+						},
+					]
+				: { teacher: { id: userId }, course: { id: courseId }, active: true };
+		const count = await this.courseAreaTeacherRepository.count({ where });
+		return count > 0;
+	}
+
+	private async canAccessCourseAsStudentOrTeacher(
+		user: User,
+		courseId: number,
+		year?: number,
+	): Promise<boolean> {
+		if (this.courseAccessService?.isStaff && this.courseAccessService.isStaff(user)) {
+			return true;
+		}
+		const enrolled = await this.userToCourseRepository.count({
+			where: { user: { id: user.id }, course: { id: courseId }, active: true },
 		});
-		return userCourses.some((userCourse) => userCourse.course?.id === courseId);
+		if (enrolled > 0) return true;
+		if (user.rol === Role.Teacher) {
+			return this.isTeacherAssignedToCourse(user.id, courseId, year);
+		}
+		return false;
 	}
 
 	async getCourseAreasTeachers(
 		id: number,
 		user: User,
+		year?: number,
 	): Promise<CourseAreaTeacher[]> {
 		const course: Course = await this.courseRepository
 			.findOneOrFail({
@@ -82,8 +113,16 @@ export class CoursesService {
 			);
 		}
 
+		const where: any =
+			year !== undefined && year !== null
+				? [
+						{ course: { id }, year },
+						{ course: { id }, year: IsNull() },
+					]
+				: { course: { id } };
+
 		return await this.courseAreaTeacherRepository.find({
-			where: { course: { id } },
+			where,
 			relations: ['area', 'teacher'],
 		});
 	}
@@ -137,25 +176,75 @@ export class CoursesService {
 			}
 		}
 
-		//check if area is already assigned to teacher
-		const assignment = await this.courseAreaTeacherRepository.findOne({
-			where: {
-				course: { id },
-				area: { id: assignDto.areaId },
-				teacher: { id: assignDto.teacherId },
-				active: true,
-			},
-		});
-		if (assignment) {
-			return assignment;
+		const requestedActive =
+			assignDto.active !== undefined ? assignDto.active : true;
+		const requestedYear = assignDto.year;
+
+		if (requestedYear !== undefined && requestedYear !== null) {
+			const yearAssignment = await this.courseAreaTeacherRepository.findOne({
+				where: {
+					course: { id },
+					area: { id: assignDto.areaId },
+					year: requestedYear,
+				},
+				relations: ['teacher', 'area', 'course'],
+			});
+
+			if (yearAssignment) {
+				yearAssignment.teacher = teacher;
+				yearAssignment.active = requestedActive;
+				yearAssignment.year = requestedYear;
+				return await this.courseAreaTeacherRepository.save(yearAssignment);
+			}
+
+			const newYearAssignment = this.courseAreaTeacherRepository.create({
+				course,
+				area,
+				teacher,
+				active: requestedActive,
+				year: requestedYear,
+			});
+
+			return await this.courseAreaTeacherRepository.save(newYearAssignment);
 		}
 
-		// Simply create a new assignment without checking for existence
+		const assignmentWhere: any = {
+			course: { id },
+			area: { id: assignDto.areaId },
+			active: true,
+		};
+		if (assignDto.teacherId) {
+			assignmentWhere.teacher = { id: assignDto.teacherId };
+		}
+
+		const assignment = await this.courseAreaTeacherRepository.findOne({
+			where: assignmentWhere,
+			relations: ['teacher', 'area', 'course'],
+		});
+		if (assignment) {
+			assignment.teacher = teacher;
+			assignment.active = requestedActive;
+			return await this.courseAreaTeacherRepository.save(assignment);
+		}
+
+		// If an assignment exists for this course+area in a different year, reuse it
+		// when no year is provided, to avoid creating duplicate rows from legacy clients.
+		const legacyAssignment = await this.courseAreaTeacherRepository.findOne({
+			where: { course: { id }, area: { id: assignDto.areaId } },
+			order: { id: 'DESC' },
+			relations: ['teacher', 'area', 'course'],
+		});
+		if (legacyAssignment) {
+			legacyAssignment.teacher = teacher;
+			legacyAssignment.active = requestedActive;
+			return await this.courseAreaTeacherRepository.save(legacyAssignment);
+		}
+
 		const newAssignment = this.courseAreaTeacherRepository.create({
 			course,
 			area,
 			teacher,
-			active: assignDto.active !== undefined ? assignDto.active : true,
+			active: requestedActive,
 		});
 
 		return await this.courseAreaTeacherRepository.save(newAssignment);
@@ -226,6 +315,7 @@ export class CoursesService {
 	async getTeacherAssignments(
 		teacherId: number,
 		user: User,
+		year?: number,
 	): Promise<CourseAreaTeacher[]> {
 		// Ensure the requesting user is either an Admin/Director/Coordinator
 		// or the teacher themselves.
@@ -240,8 +330,16 @@ export class CoursesService {
 			);
 		}
 
+		const where: any =
+			year !== undefined && year !== null
+				? [
+						{ teacher: { id: teacherId }, year },
+						{ teacher: { id: teacherId }, year: IsNull() },
+					]
+				: { teacher: { id: teacherId } };
+
 		return await this.courseAreaTeacherRepository.find({
-			where: { teacher: { id: teacherId } },
+			where,
 			relations: ['area', 'course', 'course.institute'],
 		});
 	}
@@ -405,20 +503,26 @@ export class CoursesService {
 				);
 			}
 
-			// Check if a similar CourseArea assignment already exists
 			const existingCourseArea = await this.courseAreaRepository.findOne({
 				where: {
 					course: { id: course.id },
 					area: { id: area.id },
-					start_date: assignDto.start_date, // Consider uniqueness based on dates if needed
 				},
 			});
 
 			if (existingCourseArea) {
-				// Optionally update existing or throw error
-				throw new BadRequestException(
-					`Area ${area.name} is already assigned to this course for the given period.`,
+				existingCourseArea.start_date =
+					assignDto.start_date ?? existingCourseArea.start_date;
+				existingCourseArea.end_date =
+					assignDto.end_date !== undefined
+						? assignDto.end_date
+						: existingCourseArea.end_date;
+				existingCourseArea.active =
+					assignDto.active !== undefined ? assignDto.active : true;
+				createdCourseAreas.push(
+					await this.courseAreaRepository.save(existingCourseArea),
 				);
+				continue;
 			}
 
 			const courseArea = this.courseAreaRepository.create({
@@ -462,7 +566,12 @@ export class CoursesService {
 			});
 
 			if (courseArea) {
-				await this.courseAreaRepository.remove(courseArea);
+				// Soft unlink to preserve historical references; hide by setting inactive/end_date.
+				courseArea.active = false;
+				if (!courseArea.end_date) {
+					courseArea.end_date = new Date();
+				}
+				await this.courseAreaRepository.save(courseArea);
 			}
 		}
 	}
@@ -489,21 +598,48 @@ export class CoursesService {
 				'You are not allowed to see areas of this course',
 			);
 		}
-		if (user.rol === Role.Student) {
-			const courseIndex = userCourses.findIndex((course) => course.course.id === id);
-			if (courseIndex === -1) {
-				throw new NotFoundException(
+		if (user.rol === Role.Student || user.rol === Role.Teacher) {
+			const allowed = await this.canAccessCourseAsStudentOrTeacher(
+				user,
+				id,
+				query.year,
+			);
+			if (!allowed) {
+				throw new ForbiddenException(
 					'You are not allowed to see areas of this course',
 				);
 			}
 		}
 
+		const year = query.year !== undefined ? Number(query.year) : undefined;
+		const where: any = { course: { id } };
+		if (query.active !== undefined && (year === undefined || Number.isNaN(year))) {
+			where.active = query.active;
+		}
+
 		const courseAreas = await this.courseAreaRepository.find({
-			where: { course: { id }, active: query.active },
+			where,
 			relations: ['area'],
 		});
 
-		return courseAreas.map((ca) => ca.area);
+		const filtered = courseAreas.filter((ca) => {
+			if (year === undefined || Number.isNaN(year)) {
+				return query.active === undefined ? true : ca.active === query.active;
+			}
+			const startYear = ca.start_date
+				? new Date(ca.start_date).getFullYear()
+				: undefined;
+			const endYear = ca.end_date ? new Date(ca.end_date).getFullYear() : undefined;
+			if (startYear !== undefined && year < startYear) return false;
+			if (endYear !== undefined && year > endYear) return false;
+			return true;
+		});
+
+		const unique = new Map<number, Area>();
+		for (const ca of filtered) {
+			if (ca.area?.id) unique.set(ca.area.id, ca.area);
+		}
+		return Array.from(unique.values());
 	}
 
 	async getLessonsByCourse(id: number, user: User): Promise<Lesson[]> {
@@ -520,10 +656,10 @@ export class CoursesService {
 				'You are not allowed to see lessons of this course',
 			);
 		}
-		if (user.rol === Role.Student) {
-			const enrolled = await this.isStudentEnrolledInCourse(user.id, id);
-			if (!enrolled) {
-				throw new NotFoundException(
+		if (user.rol === Role.Student || user.rol === Role.Teacher) {
+			const allowed = await this.canAccessCourseAsStudentOrTeacher(user, id);
+			if (!allowed) {
+				throw new ForbiddenException(
 					'You are not allowed to see lessons of this course',
 				);
 			}
@@ -556,10 +692,10 @@ export class CoursesService {
 				'You are not allowed to see groups of this course',
 			);
 		}
-		if (user.rol === Role.Student) {
-			const enrolled = await this.isStudentEnrolledInCourse(user.id, id);
-			if (!enrolled) {
-				throw new NotFoundException(
+		if (user.rol === Role.Student || user.rol === Role.Teacher) {
+			const allowed = await this.canAccessCourseAsStudentOrTeacher(user, id, year);
+			if (!allowed) {
+				throw new ForbiddenException(
 					'You are not allowed to see groups of this course',
 				);
 			}
@@ -624,12 +760,13 @@ export class CoursesService {
 		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this course');
 		}
-		if (user.rol === Role.Student) {
-			const studentInSameCourse = await this.isStudentEnrolledInCourse(
-				user.id,
+		if (user.rol === Role.Student || user.rol === Role.Teacher) {
+			const allowed = await this.canAccessCourseAsStudentOrTeacher(
+				user,
 				id,
+				queryUser.year,
 			);
-			if (!studentInSameCourse) {
+			if (!allowed) {
 				throw new ForbiddenException('You are not allowed to see this course');
 			}
 		}
@@ -650,12 +787,13 @@ export class CoursesService {
 		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this course');
 		}
-		if (user.rol === Role.Student) {
-			const studentInSameCourse = await this.isStudentEnrolledInCourse(
-				user.id,
+		if (user.rol === Role.Student || user.rol === Role.Teacher) {
+			const allowed = await this.canAccessCourseAsStudentOrTeacher(
+				user,
 				id,
+				queryUser.year,
 			);
-			if (!studentInSameCourse) {
+			if (!allowed) {
 				throw new ForbiddenException('You are not allowed to see this course');
 			}
 		}

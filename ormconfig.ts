@@ -1,8 +1,8 @@
 import { DataSource } from 'typeorm';
 import * as dotenv from 'dotenv';
-import { join } from 'path';
-import { existsSync, mkdirSync } from 'fs';
+import { isAbsolute, join } from 'path';
 import { entities } from './src/database/entities';
+import { getDataDir, isValidSqlite } from './src/common/utils/paths.util';
 
 // Carga el archivo .env correcto según el entorno
 dotenv.config({
@@ -17,18 +17,30 @@ const dbType = (process.env.DB_TYPE || 'postgres').toLowerCase();
 let source: DataSource;
 
 if (dbType === 'sqlite') {
-  const dataDir = join(__dirname, 'data');
-  if (!existsSync(dataDir)) {
-    mkdirSync(dataDir, { recursive: true });
+  const persistentDb = join(getDataDir(), 'pandora.sqlite');
+  const configuredDb = process.env.DB_DATABASE;
+  let dbPath = persistentDb;
+
+  if (configuredDb) {
+    dbPath = isAbsolute(configuredDb)
+      ? configuredDb
+      : join(process.cwd(), configuredDb);
+    if (!isValidSqlite(dbPath)) {
+      dbPath = persistentDb;
+    }
   }
-  const dbPath = process.env.DB_DATABASE || join(dataDir, 'pandora.sqlite');
+
+  if (!isValidSqlite(dbPath)) {
+    throw new Error(`No se encontró una base SQLite válida en ${dbPath}`);
+  }
 
   source = new DataSource({
     type: 'sqlite',
     database: dbPath,
     dropSchema: false,
-    synchronize: !isProduction,
+    synchronize: false,
     entities,
+    migrations: [join(__dirname, 'src', 'database', 'migrations', '*.ts')],
   });
 } else {
   source = new DataSource({

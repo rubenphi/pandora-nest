@@ -143,8 +143,9 @@ export class CoursesController {
 	getCourseAreasTeachers(
 		@Param('id') id: number,
 		@User() user: UserEntity,
+		@Query('year', new ParseIntPipe({ optional: true })) year?: number,
 	): Promise<any> {
-		return this.courseService.getCourseAreasTeachers(id, user);
+		return this.courseService.getCourseAreasTeachers(id, user, year);
 	}
 	@Roles(Role.Admin, Role.Director, Role.Coordinator)
 	@Auth()
@@ -251,8 +252,9 @@ export class CoursesController {
 	getTeacherAssignments(
 		@Param('teacherId') teacherId: number,
 		@User() user: UserEntity,
+		@Query('year', new ParseIntPipe({ optional: true })) year?: number,
 	): Promise<CourseAreaTeacher[]> {
-		return this.courseService.getTeacherAssignments(teacherId, user);
+		return this.courseService.getTeacherAssignments(teacherId, user, year);
 	}
 
 	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)

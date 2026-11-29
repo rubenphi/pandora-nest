@@ -11,6 +11,7 @@ import { User } from '../users/user.entity';
 import { UserToGroup } from '../users/userToGroup.entity';
 import { CourseAreaTeacher } from './course-area-teacher.entity';
 import { CourseArea } from './course-area.entity';
+import { CourseAccessModule } from 'src/common/authorization/course-access.module';
 
 @Module({
 	imports: [
@@ -24,6 +25,7 @@ import { CourseArea } from './course-area.entity';
 			CourseAreaTeacher,
 			CourseArea,
 		]),
+		CourseAccessModule,
 	],
 	controllers: [CoursesController],
 	providers: [CoursesService],

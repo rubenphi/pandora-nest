@@ -1,4 +1,4 @@
-import { IsNumber, IsOptional } from 'class-validator';
+import { IsBoolean, IsNumber, IsOptional } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class AssignAreaTeacherDto {
@@ -13,5 +13,11 @@ export class AssignAreaTeacherDto {
 
 	@ApiProperty({ default: true })
 	@IsOptional()
+	@IsBoolean()
 	active?: boolean;
+
+	@ApiProperty({ required: false })
+	@IsOptional()
+	@IsNumber()
+	year?: number;
 }

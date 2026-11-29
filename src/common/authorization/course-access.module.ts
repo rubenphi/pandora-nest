@@ -7,6 +7,7 @@ import { Question } from 'src/modules/questions/question.entity';
 import { Quiz } from 'src/modules/quizzes/quiz.entity';
 import { UserToCourse } from 'src/modules/users/userToCourse.entity';
 import { UserToGroup } from 'src/modules/users/userToGroup.entity';
+import { CourseAreaTeacher } from 'src/modules/courses/course-area-teacher.entity';
 
 @Module({
 	imports: [
@@ -16,6 +17,7 @@ import { UserToGroup } from 'src/modules/users/userToGroup.entity';
 			UserToCourse,
 			Group,
 			UserToGroup,
+			CourseAreaTeacher,
 		]),
 	],
 	providers: [CourseAccessService],

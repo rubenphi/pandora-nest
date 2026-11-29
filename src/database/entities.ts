@@ -17,6 +17,8 @@ import { Lesson } from '../modules/lessons/lesson.entity';
 import { LessonPlan } from '../modules/lesson-plans/lesson-plan.entity';
 import { LessonPlanTemplate } from '../modules/lesson-plans/lesson-plan-template.entity';
 import { Material } from '../modules/materials/material.entity';
+import { Observation } from '../modules/observations/observation.entity';
+import { ObservationDescargo } from '../modules/observations/descargo.entity';
 import { Option } from '../modules/options/option.entity';
 import { Period } from '../modules/periods/period.entity';
 import { PollOption } from '../modules/polls/poll-option.entity';
@@ -56,6 +58,8 @@ export const entities = [
 	LessonPlan,
 	LessonPlanTemplate,
 	Material,
+	Observation,
+	ObservationDescargo,
 	Option,
 	Period,
 	PollOption,

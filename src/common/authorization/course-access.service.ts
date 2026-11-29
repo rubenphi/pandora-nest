@@ -1,4 +1,4 @@
-import {
+﻿import {
 	BadRequestException,
 	ForbiddenException,
 	Injectable,
@@ -14,9 +14,11 @@ import { Quiz } from 'src/modules/quizzes/quiz.entity';
 import { User } from 'src/modules/users/user.entity';
 import { UserToCourse } from 'src/modules/users/userToCourse.entity';
 import { UserToGroup } from 'src/modules/users/userToGroup.entity';
+import { CourseAreaTeacher } from 'src/modules/courses/course-area-teacher.entity';
+import { IsNull } from 'typeorm';
 
 export const COURSE_ACCESS_DENIED_MESSAGE =
-	'No tienes acceso a este contenido porque no estás inscrito en el curso asignado.';
+	'No tienes acceso a este contenido porque no estás inscrito o asignado académicamente al curso.';
 
 export const ANSWER_SCOPE_DENIED_MESSAGE =
 	'La respuesta no corresponde a un usuario o grupo asignado al curso de este cuestionario.';
@@ -54,6 +56,8 @@ export class CourseAccessService {
 		private readonly groupRepository: Repository<Group>,
 		@InjectRepository(UserToGroup)
 		private readonly userToGroupRepository: Repository<UserToGroup>,
+		@InjectRepository(CourseAreaTeacher)
+		private readonly courseAreaTeacherRepository: Repository<CourseAreaTeacher>,
 	) {}
 
 	isStaff(user: User): boolean {
@@ -81,12 +85,44 @@ export class CourseAccessService {
 		return row?.courseId ?? null;
 	}
 
+	async isTeacherAssignedToCourse(
+		userId: number,
+		courseId: number,
+	): Promise<boolean> {
+		if (!userId || !courseId) return false;
+		const total = await this.courseAreaTeacherRepository.count({
+			where: [
+				{ teacher: { id: userId }, course: { id: courseId }, active: true },
+				{
+					teacher: { id: userId },
+					course: { id: courseId },
+					active: true,
+					year: IsNull(),
+				},
+			],
+		});
+		return total > 0;
+	}
+
 	async isEnrolledInCourse(userId: number, courseId: number): Promise<boolean> {
 		if (!userId || !courseId) return false;
 		const total = await this.userToCourseRepository.count({
 			where: { user: { id: userId }, course: { id: courseId }, active: true },
 		});
 		return total > 0;
+	}
+
+	async hasCourseAccess(
+		user: User,
+		courseId: number | null,
+	): Promise<boolean> {
+		if (!user || courseId === null) return false;
+		if (this.isStaff(user)) return true;
+		if (await this.isEnrolledInCourse(user.id, courseId)) return true;
+		if (user.rol === Role.Teacher) {
+			return this.isTeacherAssignedToCourse(user.id, courseId);
+		}
+		return false;
 	}
 
 	async isGroupAssignedToCourse(
@@ -116,10 +152,7 @@ export class CourseAccessService {
 		if (courseId === null) {
 			return { allowed: false, courseId: null, reason: 'Quiz not found' };
 		}
-		if (this.isStaff(user)) {
-			return { allowed: true, courseId, reason: null };
-		}
-		const allowed = await this.isEnrolledInCourse(user.id, courseId);
+		const allowed = await this.hasCourseAccess(user, courseId);
 		return {
 			allowed,
 			courseId,
@@ -135,10 +168,7 @@ export class CourseAccessService {
 		if (courseId === null) {
 			return { allowed: false, courseId: null, reason: 'Question not found' };
 		}
-		if (this.isStaff(user)) {
-			return { allowed: true, courseId, reason: null };
-		}
-		const allowed = await this.isEnrolledInCourse(user.id, courseId);
+		const allowed = await this.hasCourseAccess(user, courseId);
 		return {
 			allowed,
 			courseId,
@@ -163,28 +193,39 @@ export class CourseAccessService {
 	}
 
 	async assertCourseAccess(courseId: number | null, user: User): Promise<void> {
-		if (this.isStaff(user)) return;
 		if (courseId === null) {
 			throw new NotFoundException('Resource not found');
 		}
-		if (!(await this.isEnrolledInCourse(user.id, courseId))) {
+		if (!(await this.hasCourseAccess(user, courseId))) {
 			throw new ForbiddenException(COURSE_ACCESS_DENIED_MESSAGE);
 		}
 	}
 
-	async assertAnswerScope(params: AnswerScopeParams): Promise<void> {
+		async assertAnswerScope(params: AnswerScopeParams): Promise<void> {
 		const { actor, courseId, answerUserId, groupId } = params;
 		if (this.isStaff(actor)) return;
-		if (answerUserId !== actor.id) {
-			throw new ForbiddenException(ANSWER_SCOPE_DENIED_MESSAGE);
-		}
 		if (courseId === null) {
 			throw new BadRequestException(
 				'El cuestionario no está asociado a un curso, por lo que no se puede responder.',
 			);
 		}
-		if (!(await this.isEnrolledInCourse(actor.id, courseId))) {
+		if (!(await this.hasCourseAccess(actor, courseId))) {
 			throw new ForbiddenException(COURSE_ACCESS_DENIED_MESSAGE);
+		}
+		if (actor.rol === Role.Teacher) {
+			if (groupId) {
+				const groupInCourse = await this.isGroupAssignedToCourse(
+					groupId,
+					courseId,
+				);
+				if (!groupInCourse) {
+					throw new ForbiddenException(ANSWER_SCOPE_DENIED_MESSAGE);
+				}
+			}
+			return;
+		}
+		if (answerUserId !== actor.id) {
+			throw new ForbiddenException(ANSWER_SCOPE_DENIED_MESSAGE);
 		}
 		if (groupId) {
 			const groupInCourse = await this.isGroupAssignedToCourse(
@@ -198,3 +239,8 @@ export class CourseAccessService {
 		}
 	}
 }
+
+
+
+
+

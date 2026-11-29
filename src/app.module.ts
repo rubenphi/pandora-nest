@@ -30,6 +30,7 @@ import { PollsModule } from './modules/polls/polls.module';
 import { SurveysModule } from './modules/surveys/surveys.module';
 import { ActivityEvidencesModule } from './modules/activity-evidences/activity-evidences.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
+import { ObservationsModule } from './modules/observations/observations.module';
 import { LessonPlansModule } from './modules/lesson-plans/lesson-plans.module';
 import { entities } from './database/entities';
 import { getDataDir, isValidSqlite } from './common/utils/paths.util';
@@ -120,6 +121,7 @@ import { createNodeSqliteShim } from './database/node-sqlite.shim';
 		SurveysModule,
 		ActivityEvidencesModule,
 		AttendanceModule,
+		ObservationsModule,
 		LessonPlansModule,
 		TypeOrmModule.forFeature([User, Institute, SurveyTemplate]),
 	],

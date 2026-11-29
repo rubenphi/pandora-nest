@@ -33,6 +33,9 @@ export class CourseAreaTeacher {
 	@Column({ default: true })
 	active: boolean;
 
+	@Column({ type: 'int', nullable: true })
+	year: number;
+
 	@CreateDateColumn()
 	createdAt: Date;
 
