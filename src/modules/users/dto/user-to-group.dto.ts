@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsInt, IsBoolean, IsString } from 'class-validator';
+import { IsInt, IsBoolean, IsString, IsOptional } from 'class-validator';
 
 export class UserToGroupDto {
 	@ApiProperty({
@@ -21,8 +21,9 @@ export class UserToGroupDto {
 	@ApiProperty({
 		description: 'Autorization code',
 	})
+	@IsOptional()
 	@IsString()
-	readonly code: string;
+	readonly code?: string;
 
 	@ApiProperty({
 		description: 'Indicates if the user is active or "deleted"',

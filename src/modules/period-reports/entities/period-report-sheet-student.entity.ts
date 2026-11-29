@@ -1,0 +1,51 @@
+import {
+	Entity,
+	PrimaryGeneratedColumn,
+	Column,
+	CreateDateColumn,
+	UpdateDateColumn,
+	ManyToOne,
+	JoinColumn,
+	Index,
+} from 'typeorm';
+import { User } from '../../users/user.entity';
+import { PeriodReportSheet } from './period-report-sheet.entity';
+
+@Entity()
+@Index(['sheet', 'student'], { unique: true })
+export class PeriodReportSheetStudent {
+	@PrimaryGeneratedColumn('increment')
+	id: number;
+
+	@ManyToOne(() => PeriodReportSheet, (sheet) => sheet.students, {
+		onDelete: 'CASCADE',
+	})
+	@JoinColumn({ name: 'sheetId' })
+	sheet: PeriodReportSheet;
+
+	@ManyToOne(() => User)
+	@JoinColumn({ name: 'studentId' })
+	student: User;
+
+	@Column({ type: 'float', nullable: true })
+	reportedAverage: number | null;
+
+	@Column({ type: 'float', nullable: true })
+	sourceAverage: number | null;
+
+	@Column({ type: 'boolean', default: false })
+	editedByCoordinator: boolean;
+
+	@ManyToOne(() => User, { nullable: true })
+	@JoinColumn({ name: 'coordinatorEditedById' })
+	coordinatorEditedBy: User | null;
+
+	@Column({ type: 'datetime', nullable: true })
+	coordinatorEditedAt: Date | null;
+
+	@CreateDateColumn()
+	createdAt: Date;
+
+	@UpdateDateColumn()
+	updatedAt: Date;
+}

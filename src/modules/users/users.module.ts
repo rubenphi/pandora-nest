@@ -11,9 +11,11 @@ import { UserToGroup } from './userToGroup.entity';
 import { AlumnosController } from './colonline.controller';
 import { Course } from '../courses/course.entity';
 import { CourseArea } from '../courses/course-area.entity';
+import { InvitationsModule } from '../invitations/invitations.module';
 
 @Module({
 	imports: [
+		InvitationsModule,
 		TypeOrmModule.forFeature([
 			User,
 			Institute,

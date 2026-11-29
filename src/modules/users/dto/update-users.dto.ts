@@ -50,9 +50,8 @@ export class UpdateUserDto {
 		description: 'Institute invitation',
 	})
 	@IsOptional()
-	@Type(() => Number)
-	@IsInt()
-	readonly instituteInvitation: string;
+	@IsString()
+	readonly instituteInvitation?: string;
 	@ApiProperty({
 		description: 'Password of user',
 	})

@@ -15,6 +15,8 @@ import { Invitation } from '../invitations/invitation.entity';
 import { User } from '../users/user.entity';
 import { Group } from '../groups/group.entity';
 import { UserToGroup } from '../users/userToGroup.entity';
+import { InvitationsService } from '../invitations/invitations.service';
+import { InvitationScope } from '../invitations/invitation-scopes';
 import { Role } from '../auth/roles.decorator';
 import { PDFDocument } from 'pdf-lib';
 import * as fs from 'fs';
@@ -42,10 +44,31 @@ export class ActivityEvidencesService {
 		private readonly groupRepository: Repository<Group>,
 		@InjectRepository(UserToGroup)
 		private readonly userToGroupRepository: Repository<UserToGroup>,
+		private readonly invitationsService: InvitationsService,
 	) {
 		if (!fs.existsSync(this.uploadDir)) {
 			fs.mkdirSync(this.uploadDir, { recursive: true });
 		}
+	}
+
+	/** El código se comprueba antes y se consume después de la operación. */
+	private async consumirCodigoEvidencia(
+		authCode: string | undefined,
+		actor: User | undefined,
+		activityId: number,
+		instituteId: number | undefined,
+		scope: InvitationScope,
+	): Promise<void> {
+		if (!authCode || !authCode.trim()) return;
+		await this.invitationsService.consumeOrFail(
+			{
+				code: authCode.trim(),
+				scope,
+				instituteId,
+				targetId: String(activityId),
+			},
+			actor,
+		);
 	}
 
 	async processAndSaveEvidence(
@@ -171,21 +194,18 @@ export class ActivityEvidencesService {
 					);
 				}
 
-				const invitation = await this.invitationRepository.findOne({
-					where: {
+				const comprobado = await this.invitationsService.checkCode(
+					{
 						code: authCode.trim(),
-						valid: true,
-						exist: true,
+						scope: InvitationScope.EvidenceUpload,
+						instituteId,
+						targetId: String(activityId),
 					},
-				});
-
-				const isExpired =
-					invitation?.expirationDate &&
-					new Date(invitation.expirationDate).getTime() < Date.now();
-
-				if (!invitation || isExpired) {
+					actor,
+				);
+				if (!comprobado.valid) {
 					throw new BadRequestException(
-						'El código de autorización no es válido o ha expirado.',
+						'El código de autorización no es válido, ha expirado o ya fue usado.',
 					);
 				}
 			}
@@ -278,7 +298,14 @@ export class ActivityEvidencesService {
 					savedEvidences.push(saved);
 				}
 
-				return savedEvidences;
+				await this.consumirCodigoEvidencia(
+				authCode,
+				actor,
+				activityId,
+				instituteId,
+				InvitationScope.EvidenceUpload,
+			);
+			return savedEvidences;
 			}
 
 			// Para múltiples fotos / imágenes: se compilan en un documento PDF unificado
@@ -402,6 +429,13 @@ export class ActivityEvidencesService {
 				savedEvidences.push(saved);
 			}
 
+			await this.consumirCodigoEvidencia(
+				authCode,
+				actor,
+				activityId,
+				instituteId,
+				InvitationScope.EvidenceUpload,
+			);
 			return savedEvidences;
 		} catch (error) {
 			console.error('Error in processAndSaveEvidenceForStudents:', error);
@@ -595,15 +629,18 @@ export class ActivityEvidencesService {
 						'Esta actividad ya cuenta con calificación registrada. Se requiere un código de autorización válido para retirar la evidencia.',
 					);
 				}
-				const invitation = await this.invitationRepository.findOne({
-					where: { code: authCode.trim(), valid: true, exist: true },
-				});
-				const isExpired =
-					invitation?.expirationDate &&
-					new Date(invitation.expirationDate).getTime() < Date.now();
-				if (!invitation || isExpired) {
+				const comprobado = await this.invitationsService.checkCode(
+					{
+						code: authCode.trim(),
+						scope: InvitationScope.EvidenceDelete,
+						instituteId: evidence.instituteId || actor?.institute?.id,
+						targetId: String(evidence.activityId),
+					},
+					actor,
+				);
+				if (!comprobado.valid) {
 					throw new BadRequestException(
-						'El código de autorización no es válido o ha expirado.',
+						'El código de autorización no es válido, ha expirado o ya fue usado.',
 					);
 				}
 			}
@@ -635,6 +672,13 @@ export class ActivityEvidencesService {
 			}
 
 			await this.evidenceRepository.remove(sharedEvidences);
+			await this.consumirCodigoEvidencia(
+				authCode,
+				actor,
+				evidence.activityId,
+				evidence.instituteId || actor?.institute?.id,
+				InvitationScope.EvidenceDelete,
+			);
 			return { success: true, deletedCount: sharedEvidences.length };
 		} else {
 			// Delete only this single evidence record
@@ -658,6 +702,13 @@ export class ActivityEvidencesService {
 			}
 
 			await this.evidenceRepository.remove(evidence);
+			await this.consumirCodigoEvidencia(
+				authCode,
+				actor,
+				evidence.activityId,
+				evidence.instituteId || actor?.institute?.id,
+				InvitationScope.EvidenceDelete,
+			);
 			return { success: true, deletedCount: 1 };
 		}
 	}

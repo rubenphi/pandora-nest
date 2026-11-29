@@ -13,14 +13,20 @@ import { CreateGradeDto } from './dto/create-grade.dto';
 import { UpdateGradeDto } from './dto/update-grade.dto';
 import { QueryGradeDto } from './dto/query-grade.dto';
 import { Grade } from './grade.entity';
+import { Auth, User } from 'src/common/decorators';
+import { User as UserEntity } from '../users/user.entity';
 
 @Controller('grades')
 export class GradesController {
 	constructor(private readonly gradesService: GradesService) {}
 
+	@Auth()
 	@Post()
-	create(@Body() createGradeDto: CreateGradeDto): Promise<Grade | Grade[]> {
-		return this.gradesService.create(createGradeDto);
+	create(
+		@Body() createGradeDto: CreateGradeDto,
+		@User() user: UserEntity,
+	): Promise<Grade | Grade[]> {
+		return this.gradesService.create(createGradeDto, user);
 	}
 
 	@Get()
@@ -68,12 +74,14 @@ export class GradesController {
 		return this.gradesService.findOne(+id);
 	}
 
+	@Auth()
 	@Patch(':id')
 	update(
 		@Param('id') id: string,
 		@Body() updateGradeDto: UpdateGradeDto,
+		@User() user: UserEntity,
 	): Promise<Grade> {
-		return this.gradesService.update(+id, updateGradeDto);
+		return this.gradesService.update(+id, updateGradeDto, user);
 	}
 
 	@Delete(':id')

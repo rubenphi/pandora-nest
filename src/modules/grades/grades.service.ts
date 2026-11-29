@@ -2,6 +2,8 @@ import {
 	BadRequestException,
 	Injectable,
 	NotFoundException,
+	Inject,
+	forwardRef,
 } from '@nestjs/common';
 import { CreateGradeDto } from './dto/create-grade.dto';
 import { UpdateGradeDto } from './dto/update-grade.dto';
@@ -23,6 +25,7 @@ import { ActivityEvidence } from '../activity-evidences/activity-evidence.entity
 import { StudentCriterionScore } from '../student-criterion-scores/student-criterion-score.entity';
 import { Answer } from '../answers/answer.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
+import { PeriodReportsService } from '../period-reports/period-reports.service';
 
 @Injectable()
 export class GradesService {
@@ -47,6 +50,8 @@ export class GradesService {
 		private readonly answerRepository: Repository<Answer>,
 		@InjectRepository(UserToCourse)
 		private readonly userToCourseRepository: Repository<UserToCourse>,
+		@Inject(forwardRef(() => PeriodReportsService))
+		private readonly periodReportsService: PeriodReportsService,
 	) {}
 
 	deriveSubmissionStatus(
@@ -103,7 +108,23 @@ export class GradesService {
 		return 'NEEDS_REVIEW';
 	}
 
-	async create(createGradeDto: CreateGradeDto): Promise<Grade | Grade[]> {
+	private async assertGradeEditAllowed(
+		gradableItem: any,
+		periodId: number,
+		instituteId: number,
+		user?: User,
+	) {
+		if (!user) return;
+		const courseId = gradableItem?.lesson?.course?.id;
+		const year = gradableItem?.lesson?.year;
+		if (!courseId || !periodId || !year) return;
+		await this.periodReportsService.assertCanEditGrades(
+			{ instituteId, courseId, periodId, year },
+			user,
+		);
+	}
+
+	async create(createGradeDto: CreateGradeDto, user?: User): Promise<Grade | Grade[]> {
 		const {
 			userId,
 			gradableId,
@@ -117,7 +138,11 @@ export class GradesService {
 		const incomingGrade =
 			createGradeDto.grade !== undefined ? createGradeDto.grade : null;
 
-		const gradableItem = await this.findGradableItem(gradableId, gradableType);
+		const gradableItem = await this.findGradableItem(gradableId, gradableType, [
+			'lesson',
+			'lesson.course',
+		]);
+		await this.assertGradeEditAllowed(gradableItem, periodId, instituteId, user);
 		let classificationsToProcess: string[];
 
 		if (createGradeDto.classification) {
@@ -419,15 +444,25 @@ export class GradesService {
 		return grade;
 	}
 
-	async update(id: number, updateGradeDto: UpdateGradeDto): Promise<Grade> {
-		await this.gradeRepository.findOneByOrFail({ id });
+	async update(id: number, updateGradeDto: UpdateGradeDto, user?: User): Promise<Grade> {
+		const existing = await this.gradeRepository.findOne({
+			where: { id },
+			relations: ['period', 'institute'],
+		});
+		if (!existing) throw new NotFoundException('Grade not found');
 
-		if (updateGradeDto.gradableId && updateGradeDto.gradableType) {
-			await this.findGradableItem(
-				updateGradeDto.gradableId,
-				updateGradeDto.gradableType,
-			);
-		}
+		const gradableId = updateGradeDto.gradableId ?? existing.gradableId;
+		const gradableType = updateGradeDto.gradableType ?? existing.gradableType;
+		const gradableItem = await this.findGradableItem(gradableId, gradableType, [
+			'lesson',
+			'lesson.course',
+		]);
+		await this.assertGradeEditAllowed(
+			gradableItem,
+			existing.period?.id,
+			existing.institute?.id,
+			user,
+		);
 
 		const gradeToUpdate = await this.gradeRepository.preload({
 			id,

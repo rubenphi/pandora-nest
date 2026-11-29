@@ -12,6 +12,8 @@ import { Grade } from '../modules/grades/grade.entity';
 import { Group } from '../modules/groups/group.entity';
 import { Institute } from '../modules/institutes/institute.entity';
 import { Invitation } from '../modules/invitations/invitation.entity';
+import { InvitationAudit } from '../modules/invitations/invitation-audit.entity';
+import { FixedOrderGrant } from '../modules/invitations/fixed-order-grant.entity';
 import { LessonItem } from '../modules/lesson-items/lesson-item.entity';
 import { Lesson } from '../modules/lessons/lesson.entity';
 import { LessonPlan } from '../modules/lesson-plans/lesson-plan.entity';
@@ -21,6 +23,12 @@ import { Observation } from '../modules/observations/observation.entity';
 import { ObservationDescargo } from '../modules/observations/descargo.entity';
 import { Option } from '../modules/options/option.entity';
 import { Period } from '../modules/periods/period.entity';
+import { PeriodDeadline } from '../modules/period-reports/entities/period-deadline.entity';
+import { PeriodReportSheet } from '../modules/period-reports/entities/period-report-sheet.entity';
+import { PeriodReportSheetStudent } from '../modules/period-reports/entities/period-report-sheet-student.entity';
+import { PeriodOfficialReport } from '../modules/period-reports/entities/period-official-report.entity';
+import { PeriodReportAudit } from '../modules/period-reports/entities/period-report-audit.entity';
+import { PeriodReportUnlockGrant } from '../modules/period-reports/entities/period-report-unlock-grant.entity';
 import { PollOption } from '../modules/polls/poll-option.entity';
 import { PollVote } from '../modules/polls/poll-vote.entity';
 import { Poll } from '../modules/polls/poll.entity';
@@ -53,6 +61,8 @@ export const entities = [
 	Group,
 	Institute,
 	Invitation,
+	InvitationAudit,
+	FixedOrderGrant,
 	LessonItem,
 	Lesson,
 	LessonPlan,
@@ -62,6 +72,12 @@ export const entities = [
 	ObservationDescargo,
 	Option,
 	Period,
+	PeriodDeadline,
+	PeriodReportSheet,
+	PeriodReportSheetStudent,
+	PeriodOfficialReport,
+	PeriodReportAudit,
+	PeriodReportUnlockGrant,
 	PollOption,
 	PollVote,
 	Poll,

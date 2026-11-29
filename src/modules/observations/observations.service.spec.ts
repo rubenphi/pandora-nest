@@ -10,6 +10,8 @@ import {
 } from './observation.entity';
 import { Role } from '../auth/roles.decorator';
 import { User } from '../users/user.entity';
+import { ObservationDescargo } from './descargo.entity';
+import { InvitationsService } from '../invitations/invitations.service';
 
 describe('ObservationsService', () => {
 	const profesor = {
@@ -40,6 +42,7 @@ describe('ObservationsService', () => {
 	let courseRepo: any;
 	let areaRepo: any;
 	let invitationRepo: any;
+	let invitationsService: any;
 	let service: ObservationsService;
 
 	beforeEach(() => {
@@ -63,9 +66,16 @@ describe('ObservationsService', () => {
 			save: jest.fn().mockImplementation(async (entity) => entity),
 			create: jest.fn().mockImplementation((entity) => entity),
 		};
+		const manager: any = {
+			getRepository: jest.fn((entity: unknown) =>
+				entity === ObservationDescargo ? descargoRepo : observationRepo,
+			),
+			transaction: jest.fn(async (cb: (em: any) => unknown) => cb(manager)),
+		};
 		descargoRepo = {
 			save: jest.fn().mockImplementation(async (entity) => entity),
 			create: jest.fn().mockImplementation((entity) => entity),
+			manager,
 		};
 		userRepo = {
 			findOne: jest.fn().mockImplementation(async () => observation.estudiante),
@@ -78,6 +88,10 @@ describe('ObservationsService', () => {
 			findOne: jest.fn().mockResolvedValue(null),
 			save: jest.fn().mockImplementation(async (entity) => entity),
 		};
+		invitationsService = {
+			checkCode: jest.fn().mockResolvedValue({ valid: true }),
+			consumeOrFail: jest.fn().mockResolvedValue(undefined),
+		};
 		service = new ObservationsService(
 			observationRepo,
 			descargoRepo,
@@ -85,6 +99,7 @@ describe('ObservationsService', () => {
 			courseRepo,
 			areaRepo,
 			invitationRepo,
+			invitationsService,
 		);
 	});
 
@@ -208,7 +223,7 @@ describe('ObservationsService', () => {
 		const descargoGuardado = descargoRepo.save.mock.calls[0][0];
 		expect(descargoGuardado.texto).toBe('Descargo escrito por el docente');
 		expect(descargoGuardado.respondedBy.id).toBe(profesor.id);
-		expect(invitationRepo.findOne).not.toHaveBeenCalled();
+		expect(invitationsService.checkCode).not.toHaveBeenCalled();
 	});
 
 	it('permite al docente corregir un descargo existente sin código', async () => {
@@ -219,7 +234,7 @@ describe('ObservationsService', () => {
 		} as any;
 		await service.saveDescargo(1, { texto: 'Versión corregida' }, profesor);
 		expect(descargoRepo.save).toHaveBeenCalledTimes(1);
-		expect(invitationRepo.findOne).not.toHaveBeenCalled();
+		expect(invitationsService.checkCode).not.toHaveBeenCalled();
 	});
 
 	it('no permite al estudiante corregir un descargo existente sin código', async () => {
@@ -240,16 +255,6 @@ describe('ObservationsService', () => {
 			texto: 'Versión anterior',
 			compromisos: null,
 		} as any;
-		const invitacion = {
-			id: 5,
-			code: 'ABC123',
-			valid: true,
-			exist: true,
-			expirationDate: new Date(Date.now() + 60_000).toISOString(),
-			institute: { id: 1 },
-		} as any;
-		invitationRepo.findOne.mockResolvedValue(invitacion);
-
 		await service.saveDescargo(
 			1,
 			{ texto: 'Versión corregida', authCode: ' ABC123 ' },
@@ -258,8 +263,18 @@ describe('ObservationsService', () => {
 
 		const descargoGuardado = descargoRepo.save.mock.calls[0][0];
 		expect(descargoGuardado.texto).toBe('Versión corregida');
-		expect(invitacion.valid).toBe(false);
-		expect(invitationRepo.save).toHaveBeenCalledWith(invitacion);
+		expect(invitationsService.checkCode).toHaveBeenCalledWith(
+			expect.objectContaining({
+				code: 'ABC123',
+				scope: 'observation_appeal',
+			}),
+			estudiante,
+		);
+		expect(invitationsService.consumeOrFail).toHaveBeenCalledWith(
+			expect.objectContaining({ code: 'ABC123', scope: 'observation_appeal' }),
+			estudiante,
+			expect.anything(),
+		);
 	});
 
 	it('rechaza un código de autorización vencido', async () => {
@@ -268,14 +283,7 @@ describe('ObservationsService', () => {
 			texto: 'Versión anterior',
 			compromisos: null,
 		} as any;
-		invitationRepo.findOne.mockResolvedValue({
-			id: 5,
-			code: 'ABC123',
-			valid: true,
-			exist: true,
-			expirationDate: new Date(Date.now() - 60_000).toISOString(),
-			institute: { id: 1 },
-		} as any);
+		invitationsService.checkCode.mockResolvedValue({ valid: false });
 
 		await expect(
 			service.saveDescargo(

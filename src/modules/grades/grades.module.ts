@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { GradesService } from './grades.service';
 import { GradesController } from './grades.controller';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -13,6 +13,7 @@ import { ActivityEvidence } from '../activity-evidences/activity-evidence.entity
 import { StudentCriterionScore } from '../student-criterion-scores/student-criterion-score.entity';
 import { Answer } from '../answers/answer.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
+import { PeriodReportsModule } from '../period-reports/period-reports.module';
 
 @Module({
 	imports: [
@@ -29,6 +30,7 @@ import { UserToCourse } from '../users/userToCourse.entity';
 			Answer,
 			UserToCourse,
 		]),
+		forwardRef(() => PeriodReportsModule),
 	],
 	controllers: [GradesController],
 	providers: [GradesService],

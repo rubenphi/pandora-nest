@@ -10,9 +10,11 @@ import { Invitation } from '../invitations/invitation.entity';
 import { User } from '../users/user.entity';
 import { Group } from '../groups/group.entity';
 import { UserToGroup } from '../users/userToGroup.entity';
+import { InvitationsModule } from '../invitations/invitations.module';
 
 @Module({
 	imports: [
+		InvitationsModule,
 		TypeOrmModule.forFeature([
 			ActivityEvidence,
 			Activity,

@@ -8,9 +8,11 @@ import { Area } from '../areas/area.entity';
 import { Course } from '../courses/course.entity';
 import { User } from '../users/user.entity';
 import { Invitation } from '../invitations/invitation.entity';
+import { InvitationsModule } from '../invitations/invitations.module';
 
 @Module({
 	imports: [
+		InvitationsModule,
 		TypeOrmModule.forFeature([
 			Observation,
 			ObservationDescargo,

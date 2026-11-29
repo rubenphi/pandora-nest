@@ -5,7 +5,7 @@ import {
 	ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Not, ILike, In } from 'typeorm';
+import { EntityManager, Repository, Not, ILike, In } from 'typeorm';
 
 import { User } from './user.entity';
 import {
@@ -16,6 +16,8 @@ import {
 } from './dto';
 import { Institute } from '../institutes/institute.entity';
 import { Invitation } from '../invitations/invitation.entity';
+import { InvitationsService } from '../invitations/invitations.service';
+import { InvitationScope } from '../invitations/invitation-scopes';
 import { Course } from '../courses/course.entity'; // Already imported
 import { UserToCourse } from './userToCourse.entity';
 import { QueryUserCoursesDto } from './dto/query-users-courses.dto';
@@ -41,6 +43,7 @@ export class UsersService {
 		private readonly userToGroupsRepository: Repository<UserToGroup>,
 		@InjectRepository(Course) // Inject CourseRepository
 		private readonly courseRepository: Repository<Course>,
+		private readonly invitationsService: InvitationsService,
 	) {}
 
 	async getUsers(queryUser: QueryUserDto): Promise<User[]> {
@@ -116,20 +119,34 @@ export class UsersService {
 			);
 		}
 
-		let invitation: Invitation = null;
-		if (userDto.instituteInvitation) {
-			invitation = await this.invitationRepository.findOne({
-				where: { code: userDto.instituteInvitation, valid: true },
-				relations: ['institute'],
-			});
-		}
-
-		let institute = invitation?.institute ?? null;
-
 		const isPrivileged =
 			userLoged?.rol === Role.Admin ||
 			userLoged?.rol === Role.Director ||
 			userLoged?.rol === Role.Coordinator;
+		const codigoRegistro = userDto.instituteInvitation
+			? String(userDto.instituteInvitation).trim()
+			: '';
+		const dtoInvitacion = codigoRegistro
+			? {
+					code: codigoRegistro,
+					scope: InvitationScope.StudentRegistration,
+					instituteId: isPrivileged ? userLoged?.institute?.id : undefined,
+				}
+			: null;
+
+		let institute: Institute | null = null;
+		if (dtoInvitacion) {
+			const comprobado = await this.invitationsService.checkCode(
+				dtoInvitacion,
+				userLoged,
+			);
+			if (!comprobado.valid || !comprobado.instituteId) {
+				throw new BadRequestException('Invalid invitation');
+			}
+			institute = await this.instituteRepository.findOne({
+				where: { id: comprobado.instituteId },
+			});
+		}
 
 		if (isPrivileged) {
 			institute = userLoged?.institute || institute;
@@ -150,17 +167,22 @@ export class UsersService {
 			rol: userRole,
 			exist: userDto.exist !== undefined ? userDto.exist : true,
 		});
-		const returnUser = await this.userRepository
-			.save(user)
-			.then(async (user) => {
-				if (invitation) {
-					await this.invitationRepository.update(invitation.id, {
-						valid: false,
-					});
-				}
 
-				return user;
-			});
+		// Alta y consumo en la misma transacción: si falla el guardado, el código
+		// no queda quemado.
+		const returnUser = await this.userRepository.manager.transaction(
+			async (manager: EntityManager) => {
+				const saved = await manager.getRepository(User).save(user);
+				if (dtoInvitacion) {
+					await this.invitationsService.consumeOrFail(
+						dtoInvitacion,
+						userLoged,
+						manager,
+					);
+				}
+				return saved;
+			},
+		);
 		delete returnUser.password;
 		return returnUser;
 	}
@@ -310,10 +332,30 @@ export class UsersService {
 				'You cannot create two users with the same code',
 			);
 		}
-		const invitation: Invitation = await this.invitationRepository.findOne({
-			where: { code: userDto.instituteInvitation, valid: true },
-			relations: ['institute'],
-		});
+		const codigoReasignacion = userDto.instituteInvitation
+			? String(userDto.instituteInvitation).trim()
+			: '';
+		const dtoInvitacion = codigoReasignacion
+			? {
+					code: codigoReasignacion,
+					scope: InvitationScope.InstituteReassign,
+				}
+			: null;
+
+		let institute: Institute | null = null;
+		if (dtoInvitacion) {
+			const comprobado = await this.invitationsService.checkCode(
+				dtoInvitacion,
+				user,
+			);
+			if (!comprobado.valid || !comprobado.instituteId) {
+				throw new BadRequestException('Invalid invitation');
+			}
+			institute = await this.instituteRepository.findOne({
+				where: { id: comprobado.instituteId },
+			});
+		}
+
 		const userToUpdate: User = await this.userRepository.preload({
 			id: id,
 			name: userDto.name,
@@ -328,19 +370,35 @@ export class UsersService {
 		if (!userToUpdate) {
 			throw new NotFoundException('The user you want to update does not exist');
 		}
-		if (invitation) {
-			userToUpdate.institute = invitation.institute;
+
+		// Un usuario no directivo no puede escalar su propio rol mediante PATCH.
+		const esDirectivo =
+			user.rol === Role.Admin ||
+			user.rol === Role.Director ||
+			user.rol === Role.Coordinator;
+		if (!esDirectivo && userDto.rol && userDto.rol !== userToUpdate.rol) {
+			throw new ForbiddenException('No puedes cambiar tu rol');
 		}
-		const returnUser = await this.userRepository
-			.save(userToUpdate)
-			.then(async (user) => {
-				if (invitation) {
-					await this.invitationRepository.update(invitation.id, {
-						valid: false,
-					});
+		if (userDto.rol === Role.Admin && user.rol !== Role.Admin) {
+			throw new ForbiddenException('Solo un administrador puede asignar admin');
+		}
+
+		if (institute) {
+			userToUpdate.institute = institute;
+		}
+		const returnUser = await this.userRepository.manager.transaction(
+			async (manager: EntityManager) => {
+				const saved = await manager.getRepository(User).save(userToUpdate);
+				if (dtoInvitacion) {
+					await this.invitationsService.consumeOrFail(
+						dtoInvitacion,
+						user,
+						manager,
+					);
 				}
-				return user;
-			});
+				return saved;
+			},
+		);
 		delete returnUser.password;
 		return returnUser;
 	}
@@ -435,7 +493,7 @@ export class UsersService {
 		const group = await this.userToGroupsRepository.manager
 			.findOneOrFail(Group, {
 				where: { id: userToGroup.groupId },
-				relations: ['course'],
+				relations: ['course', 'course.institute'],
 			})
 			.catch(() => {
 				throw new NotFoundException('Group not found');
@@ -460,37 +518,57 @@ export class UsersService {
 			}
 		}
 
-		if (requiresAuthorizationCode) {
-			const autorizacion = await this.invitationRepository.findOne({
-				where: { code: userToGroup.code, valid: true },
-			});
-			if (!autorizacion) {
+		const dtoGrupo = requiresAuthorizationCode
+			? {
+					code: String(userToGroup.code || '').trim(),
+					scope: InvitationScope.GroupJoin,
+					targetId: String(userToGroup.groupId),
+					instituteId: group.course?.institute?.id,
+				}
+			: null;
+
+		if (dtoGrupo) {
+			const comprobado = await this.invitationsService.checkCode(
+				dtoGrupo,
+				userLoged,
+			);
+			if (!comprobado.valid) {
 				throw new BadRequestException('Invalid autorization code');
 			}
-			await this.invitationRepository.update(autorizacion.id, { valid: false });
 		}
-		const actualGroup: UserToGroup =
-			await this.userToGroupsRepository.findOneBy({
-				user: { id: userToGroup.userId },
-				year: userToGroup.year,
-				active: true,
-			});
 
-		const userToGroupSave: UserToGroup = this.userToGroupsRepository.create({
-			group: { id: userToGroup.groupId },
-			user: { id: userToGroup.userId },
-			year: userToGroup.year,
-			active: true,
-		});
+		return this.userToGroupsRepository.manager.transaction(
+			async (manager: EntityManager) => {
+				const repository = manager.getRepository(UserToGroup);
+				const actualGroup: UserToGroup = await repository.findOneBy({
+					user: { id: userToGroup.userId },
+					year: userToGroup.year,
+					active: true,
+				});
 
-		return this.userToGroupsRepository.save(userToGroupSave).then(() => {
-			if (actualGroup) {
-				actualGroup.active = false;
-				this.userToGroupsRepository.save(actualGroup);
-			}
+				const userToGroupSave: UserToGroup = repository.create({
+					group: { id: userToGroup.groupId },
+					user: { id: userToGroup.userId },
+					year: userToGroup.year,
+					active: true,
+				});
+				await repository.save(userToGroupSave);
 
-			return userToGroupSave;
-		});
+				if (actualGroup) {
+					actualGroup.active = false;
+					await repository.save(actualGroup);
+				}
+
+				if (dtoGrupo) {
+					await this.invitationsService.consumeOrFail(
+						dtoGrupo,
+						userLoged,
+						manager,
+					);
+				}
+				return userToGroupSave;
+			},
+		);
 	}
 
 	async deactivateUserAssignments(

@@ -10,6 +10,7 @@ import { User } from '../users/user.entity';
 import { Group } from '../groups/group.entity';
 import { UserToGroup } from '../users/userToGroup.entity';
 import { Role } from '../auth/roles.decorator';
+import { InvitationsService } from '../invitations/invitations.service';
 import { BadRequestException } from '@nestjs/common';
 
 describe('ActivityEvidencesService - Permissions & Validation', () => {
@@ -22,6 +23,7 @@ describe('ActivityEvidencesService - Permissions & Validation', () => {
 	let userRepo: any;
 	let groupRepo: any;
 	let userToGroupRepo: any;
+	let invitationsService: any;
 
 	beforeEach(async () => {
 		evidenceRepo = {
@@ -61,6 +63,11 @@ describe('ActivityEvidencesService - Permissions & Validation', () => {
 			find: jest.fn().mockResolvedValue([]),
 		};
 
+		invitationsService = {
+			checkCode: jest.fn().mockResolvedValue({ valid: true }),
+			consumeOrFail: jest.fn().mockResolvedValue(undefined),
+		};
+
 		const module: TestingModule = await Test.createTestingModule({
 			providers: [
 				ActivityEvidencesService,
@@ -72,6 +79,7 @@ describe('ActivityEvidencesService - Permissions & Validation', () => {
 				{ provide: getRepositoryToken(User), useValue: userRepo },
 				{ provide: getRepositoryToken(Group), useValue: groupRepo },
 				{ provide: getRepositoryToken(UserToGroup), useValue: userToGroupRepo },
+				{ provide: InvitationsService, useValue: invitationsService },
 			],
 		}).compile();
 
@@ -167,12 +175,7 @@ describe('ActivityEvidencesService - Permissions & Validation', () => {
 		});
 
 		gradeRepo.find.mockResolvedValue([{ id: 100, grade: 4.5 }]);
-		invitationRepo.findOne.mockResolvedValue({
-			code: 'AUTH123',
-			valid: true,
-			exist: true,
-			expirationDate: new Date(Date.now() + 100000),
-		});
+		invitationsService.checkCode.mockResolvedValue({ valid: true });
 
 		const dummyFile: any = {
 			originalname: 'tarea.pdf',
@@ -190,6 +193,17 @@ describe('ActivityEvidencesService - Permissions & Validation', () => {
 
 		expect(result).toBeDefined();
 		expect(result.length).toBe(1);
+		expect(invitationsService.checkCode).toHaveBeenCalledWith(
+			expect.objectContaining({
+				code: 'AUTH123',
+				scope: 'evidence_upload',
+			}),
+			studentUser,
+		);
+		expect(invitationsService.consumeOrFail).toHaveBeenCalledWith(
+			expect.objectContaining({ code: 'AUTH123', scope: 'evidence_upload' }),
+			studentUser,
+		);
 	});
 
 	it('should link evidence to all group members when activity is group and student belongs to course group', async () => {

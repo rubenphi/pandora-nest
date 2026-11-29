@@ -20,6 +20,8 @@ import { Course } from '../courses/course.entity';
 import { User } from '../users/user.entity';
 import { Role } from '../auth/roles.decorator';
 import { Invitation } from '../invitations/invitation.entity';
+import { InvitationsService } from '../invitations/invitations.service';
+import { InvitationScope } from '../invitations/invitation-scopes';
 
 const STAFF_ROLES: string[] = [
 	Role.Admin,
@@ -45,6 +47,7 @@ export class ObservationsService {
 		private readonly areaRepo: Repository<Area>,
 		@InjectRepository(Invitation)
 		private readonly invitationRepo: Repository<Invitation>,
+		private readonly invitationsService: InvitationsService,
 	) {}
 
 	private relations(): string[] {
@@ -90,7 +93,7 @@ export class ObservationsService {
 		dto: SaveDescargoDto,
 		observation: Observation,
 		user: User,
-	): Promise<Invitation> {
+	): Promise<{ code: string; instituteId?: number; targetId: string }> {
 		const code = String(dto.authCode || '').trim();
 		if (!code) {
 			throw new BadRequestException(
@@ -98,30 +101,25 @@ export class ObservationsService {
 			);
 		}
 
-		const invitation = await this.invitationRepo.findOne({
-			where: { code, valid: true, exist: true },
-			relations: ['institute'],
-		});
-		const expiration = new Date(invitation?.expirationDate || '').getTime();
-		if (!invitation || Number.isNaN(expiration) || expiration < Date.now()) {
-			throw new BadRequestException(
-				'El código de autorización no es válido o ha expirado.',
-			);
-		}
-
 		const instituteId =
 			observation.curso?.institute?.id ?? user.institute?.id;
-		if (
-			instituteId &&
-			invitation.institute?.id &&
-			invitation.institute.id !== instituteId
-		) {
+		const targetId = String(observation.id);
+		const comprobado = await this.invitationsService.checkCode(
+			{
+				code,
+				scope: InvitationScope.ObservationAppeal,
+				instituteId,
+				targetId,
+			},
+			user,
+		);
+		if (!comprobado.valid) {
 			throw new BadRequestException(
-				'El código de autorización no corresponde a esta institución.',
+				'El código de autorización no es válido, ha expirado, ya fue usado o no corresponde a esta institución.',
 			);
 		}
 
-		return invitation;
+		return { code, instituteId, targetId };
 	}
 
 	async findAll(
@@ -335,7 +333,7 @@ export class ObservationsService {
 		}
 
 		const descargoYaRegistrado = Boolean(observation.descargo);
-		const invitation = !staff && descargoYaRegistrado
+		const codigoAutorizacion = !staff && descargoYaRegistrado
 			? await this.validarCodigoAutorizacion(dto, observation, user)
 			: null;
 
@@ -355,11 +353,21 @@ export class ObservationsService {
 		}
 		descargo.respondedBy = user;
 
-		await this.descargoRepo.save(descargo);
-		if (invitation) {
-			invitation.valid = false;
-			await this.invitationRepo.save(invitation);
-		}
+		await this.descargoRepo.manager.transaction(async (manager) => {
+			await manager.getRepository(ObservationDescargo).save(descargo);
+			if (codigoAutorizacion) {
+				await this.invitationsService.consumeOrFail(
+					{
+						code: codigoAutorizacion.code,
+						scope: InvitationScope.ObservationAppeal,
+						instituteId: codigoAutorizacion.instituteId,
+						targetId: codigoAutorizacion.targetId,
+					},
+					user,
+					manager,
+				);
+			}
+		});
 		return this.findOne(id, user);
 	}
 
