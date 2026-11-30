@@ -16,7 +16,13 @@ import { Role } from '../auth/roles.decorator';
 import { User } from '../users/user.entity';
 import { Course } from '../courses/course.entity';
 import { Period } from '../periods/period.entity';
-import { Institute } from '../institutes/institute.entity';
+import { AcademicConfig, Institute } from '../institutes/institute.entity';
+import {
+	getPerformanceLevels,
+	PERFORMANCE_LEVEL_KEYS,
+	resolvePerformanceLevel,
+	shortPerformanceLabel,
+} from '../institutes/academic-config.util';
 import { Area } from '../areas/area.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
 import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
@@ -55,19 +61,32 @@ function hexToRgb(hex?: string | null): [number, number, number] | null {
   return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
 }
 
-function luminanciaHex(hex?: string | null): number | null {
-  const rgb = hexToRgb(hex);
-  if (!rgb) return null;
-  const lineal = rgb.map((valor) => {
-    const canal = valor / 255;
-    return canal <= 0.03928 ? canal / 12.92 : ((canal + 0.055) / 1.055) ** 2.4;
+const TEXTO_BLANCO: [number, number, number] = [255, 255, 255];
+const TEXTO_OSCURO: [number, number, number] = [0, 0, 0];
+
+function luminanciaRgb(rgb: [number, number, number]): number {
+  const lineal = rgb.map((canal) => {
+    const valor = canal / 255;
+    return valor <= 0.03928 ? valor / 12.92 : ((valor + 0.055) / 1.055) ** 2.4;
   });
   return 0.2126 * lineal[0] + 0.7152 * lineal[1] + 0.0722 * lineal[2];
 }
 
-function rgbTextoContraste(fondo?: string | null): [number, number, number] {
-  const luminancia = luminanciaHex(fondo);
-  return luminancia !== null && luminancia > 0.35 ? [12, 9, 42] : [255, 255, 255];
+function contrasteRgb(a: [number, number, number], b: [number, number, number]): number {
+  const la = luminanciaRgb(a);
+  const lb = luminanciaRgb(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+function aclararRgb(rgb: [number, number, number], factor: number): [number, number, number] {
+  return rgb.map((canal) => Math.round(canal + (255 - canal) * factor)) as [number, number, number];
+}
+
+// El color institucional manda: se elige el texto con mayor contraste.
+function rgbTextoContrasteRgb(fondo: [number, number, number]): [number, number, number] {
+  return contrasteRgb(fondo, TEXTO_BLANCO) >= contrasteRgb(fondo, TEXTO_OSCURO)
+    ? TEXTO_BLANCO
+    : TEXTO_OSCURO;
 }
 
 @Injectable()
@@ -594,20 +613,11 @@ export class PeriodReportsService {
 	private safeText(v: any) {
 		return String(v ?? '').replace(/\s+/g, ' ').trim();
 	}
-	private getPerformanceLabel(avg: number | null) {
-		if (avg == null || !Number.isFinite(Number(avg))) return '';
-		const n = Number(avg);
-		if (n < 3) return 'BAJO';
-		if (n < 4) return 'BÁSICO';
-		if (n < 4.6) return 'ALTO';
-		return 'SUPERIOR';
-	}
-
 	private dibujarFirma(
 		doc: jsPDF,
 		rol: 'rector' | 'director',
 		x: number,
-		fy: number,
+		lineaY: number,
 		branding?: BrandingResponse,
 		aplica = true,
 	) {
@@ -617,13 +627,15 @@ export class PeriodReportsService {
 		if (imagen) {
 			try {
 				const formato = imagen.startsWith('data:image/png') ? 'PNG' : 'JPEG';
-				doc.addImage(imagen, formato, x - 20, fy - 1, 40, 11);
+				doc.addImage(imagen, formato, x - 20, lineaY - 12, 40, 11);
 				return;
 			} catch {}
 		}
 		if (firma) {
-			doc.setFont('helvetica', 'italic'); doc.setFontSize(7.2);
-			doc.text(this.safeText(firma), x, fy + 8.5, { align: 'center', maxWidth: 50 });
+			doc.setFont('helvetica', 'italic'); doc.setFontSize(7);
+			doc.setTextColor(100, 116, 139);
+			doc.text(this.safeText(firma), x, lineaY - 2, { align: 'center', maxWidth: 50 });
+			doc.setTextColor(0);
 			doc.setFont('helvetica', 'normal');
 		}
 	}
@@ -751,163 +763,369 @@ export class PeriodReportsService {
 		place?: number | null;
 		totalStudents?: number | null;
 		branding?: BrandingResponse;
+		academicConfig?: AcademicConfig | null;
 	}) {
 		const doc = new jsPDF({ unit: 'mm', format: 'letter', orientation: 'portrait' });
 		const pageW = doc.internal.pageSize.getWidth();
 		const pageH = doc.internal.pageSize.getHeight();
 		const m = 10;
 		const contentW = pageW - m * 2;
+		const aplicaBranding = report.branding?.config?.applyTo?.officialReports !== false;
+		const primaryHex = (aplicaBranding ? report.branding?.config?.primaryColor : null) || '#1E3A8A';
+		const primary = hexToRgb(primaryHex) || ([30, 58, 138] as [number, number, number]);
+		const textoPrimario = rgbTextoContrasteRgb(primary);
+		const secundario =
+			(aplicaBranding ? hexToRgb(report.branding?.config?.secondaryColor) : null) || aclararRgb(primary, 0.42);
+		const textoSecundario = rgbTextoContrasteRgb(secundario);
+		const ondaSuave = aclararRgb(primary, 0.72);
+		const linea: [number, number, number] = [226, 232, 240];
+		const superficie: [number, number, number] = [248, 250, 252];
+		const apagado: [number, number, number] = [100, 116, 139];
+		const fecha = report.generatedAt.toISOString().slice(0, 10);
+		const marcasPagina: Array<{ pagina: number; x: number; y: number; w: number; prefijo: string }> = [];
 		let y = m;
 
-		// Header (plan 25: identidad institucional local; sin QR familiar)
-		const aplicaBranding = report.branding?.config?.applyTo?.officialReports !== false;
-		const colorFondo = aplicaBranding ? hexToRgb(report.branding?.config?.primaryColor) : null;
-		const colorTexto = rgbTextoContraste(report.branding?.config?.primaryColor);
-		doc.setDrawColor(119); doc.setLineWidth(0.2);
-		if (colorFondo) {
-			doc.setFillColor(colorFondo[0], colorFondo[1], colorFondo[2]);
-			doc.rect(m, y, contentW, 26, 'F');
-		} else {
-			doc.rect(m, y, contentW, 26);
-		}
-		doc.line(m + contentW * 0.15, y, m + contentW * 0.15, y + 26);
-		doc.line(m + contentW * 0.80, y, m + contentW * 0.80, y + 26);
+		// Los colores y umbrales son los configurados en /admin/evaluacion.
+		const nivelesDesempeno = getPerformanceLevels(report.academicConfig, report.year);
+		const parDesempeno = (color?: string | null) => {
+			const fondo = hexToRgb(color) || hexToRgb(nivelesDesempeno.alto.color) || ([16, 185, 129] as [number, number, number]);
+			return { fondo, texto: rgbTextoContrasteRgb(fondo) };
+		};
 
+		const dibujarOndasSuperiores = (compacta = false) => {
+			const alto = compacta ? 13 : 34;
+			// La curva se levanta antes del bloque del logo, que queda sobre papel limpio.
+			doc.setFillColor(...ondaSuave);
+			doc.path([
+				{ op: 'm', c: [pageW * 0.2, 0] },
+				{ op: 'l', c: [pageW, 0] },
+				{ op: 'l', c: [pageW, alto * 0.72] },
+				{ op: 'c', c: [pageW * 0.8, alto * 0.72, pageW * 0.62, alto * 0.55, pageW * 0.46, alto * 0.3] },
+				{ op: 'c', c: [pageW * 0.34, alto * 0.12, pageW * 0.26, alto * 0.04, pageW * 0.2, 0] },
+				{ op: 'h', c: [] },
+			]).fill();
+			doc.setFillColor(...primary);
+			doc.path([
+				{ op: 'm', c: [pageW * 0.26, 0] },
+				{ op: 'l', c: [pageW, 0] },
+				{ op: 'l', c: [pageW, alto * 0.45] },
+				{ op: 'c', c: [pageW * 0.82, alto * 0.45, pageW * 0.66, alto * 0.32, pageW * 0.52, alto * 0.16] },
+				{ op: 'c', c: [pageW * 0.4, alto * 0.03, pageW * 0.3, 0, pageW * 0.26, 0] },
+				{ op: 'h', c: [] },
+			]).fill();
+		};
+
+		const dibujarOndasInferiores = () => {
+			doc.setFillColor(...ondaSuave);
+			doc.path([
+				{ op: 'm', c: [0, pageH] },
+				{ op: 'l', c: [pageW, pageH] },
+				{ op: 'l', c: [pageW, pageH - 9] },
+				{ op: 'c', c: [pageW * 0.72, pageH - 9, pageW * 0.56, pageH - 16, pageW * 0.28, pageH - 12] },
+				{ op: 'c', c: [pageW * 0.1, pageH - 9, pageW * 0.04, pageH - 8, 0, pageH - 10] },
+				{ op: 'h', c: [] },
+			]).fill();
+			doc.setFillColor(...primary);
+			doc.path([
+				{ op: 'm', c: [0, pageH] },
+				{ op: 'l', c: [pageW, pageH] },
+				{ op: 'l', c: [pageW, pageH - 4] },
+				{ op: 'c', c: [pageW * 0.7, pageH - 4, pageW * 0.54, pageH - 9, pageW * 0.26, pageH - 6] },
+				{ op: 'c', c: [pageW * 0.1, pageH - 4, pageW * 0.04, pageH - 4, 0, pageH - 5] },
+				{ op: 'h', c: [] },
+			]).fill();
+		};
+
+		const dibujarBadge = (
+			texto: string,
+			x: number,
+			by: number,
+			w: number,
+			color: [number, number, number],
+			colorTexto: [number, number, number],
+			altura = 7,
+			tamano = 7,
+		) => {
+			doc.setFillColor(...color);
+			doc.roundedRect(x, by, w, altura, altura / 2, altura / 2, 'F');
+			doc.setTextColor(...colorTexto);
+			doc.setFont('helvetica', 'bold');
+			doc.setFontSize(tamano);
+			doc.text(this.safeText(texto), x + w / 2, by + altura / 2 + tamano * 0.12, {
+				align: 'center',
+				maxWidth: w - 3,
+			});
+		};
+
+		dibujarOndasSuperiores();
 		const logo = aplicaBranding ? report.branding?.assets.logo : null;
+		let textoX = m + 2;
 		if (logo) {
 			try {
-				doc.addImage(logo, logo.startsWith('data:image/png') ? 'PNG' : 'JPEG', m + 3, y + 4, 18, 18);
+				doc.addImage(logo, logo.startsWith('data:image/png') ? 'PNG' : 'JPEG', m + 1.5, 6.5, 17, 15);
+				textoX = m + 24;
 			} catch {}
 		}
-		if (colorFondo) doc.setTextColor(colorTexto[0], colorTexto[1], colorTexto[2]);
-		const centerX = m + contentW * 0.475;
-		doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
-		doc.text(this.safeText(report.instituteName || 'INSTITUCIÓN EDUCATIVA').toUpperCase(), centerX, y + 5.5, { align: 'center', maxWidth: contentW * 0.62 });
-		doc.setFontSize(8.5); doc.setFont('helvetica', 'normal');
+		doc.setTextColor(15, 23, 42);
+		doc.setFont('helvetica', 'bold');
+		doc.setFontSize(11.5);
+		doc.text(this.safeText(report.instituteName || 'INSTITUCIÓN EDUCATIVA').toUpperCase(), textoX, 10, {
+			maxWidth: contentW - 92,
+		});
+		doc.setFont('helvetica', 'normal');
+		doc.setFontSize(8);
 		const municipio = aplicaBranding ? report.branding?.config?.municipality : null;
-		doc.text(this.safeText(municipio || ''), centerX, y + 9.5, { align: 'center' });
-		doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5);
-		doc.text('INFORME VALORATIVO', centerX, y + 15, { align: 'center' });
-		doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
-		doc.text(this.safeText(report.generatedAt.toISOString().slice(0, 10)), centerX, y + 20, { align: 'center' });
+		const subtitulo = [municipio, report.sede].filter(Boolean).join(' · ');
+		doc.text(this.safeText(subtitulo), textoX, 15.5, { maxWidth: contentW - 92 });
+		const badgeX = pageW - m - 61;
+		dibujarBadge('INFORME VALORATIVO', badgeX, 7, 61, secundario, textoSecundario, 8.5, 7.2);
+		dibujarBadge(
+			`${this.safeText(report.periodName || 'Periodo').toUpperCase()} · ${report.year}`,
+			badgeX,
+			17,
+			61,
+			aclararRgb(primary, 0.18),
+			textoPrimario,
+			7,
+			6.5,
+		);
 
-		const headerRightX = m + contentW * 0.90;
-		doc.setFont('helvetica', 'bold'); doc.setFontSize(7.2);
-		doc.text(this.safeText(report.periodName || 'Informe'), headerRightX, y + 6, { align: 'center', maxWidth: contentW * 0.18 });
-		doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5);
-		doc.text(String(report.year), headerRightX, y + 11, { align: 'center', maxWidth: contentW * 0.18 });
-
-		y += 28;
-		// Student info
-		const infoH = 11;
-		doc.setDrawColor(119); doc.rect(m, y, contentW, infoH);
-		doc.line(m, y + infoH / 2, m + contentW, y + infoH / 2);
-		const c1 = contentW * 0.52, c2 = contentW * 0.33, c3 = contentW * 0.15;
-		doc.line(m + c1, y, m + c1, y + infoH);
-		doc.line(m + c1 + c2, y, m + c1 + c2, y + infoH / 2);
-		doc.line(m + c1 + c2, y + infoH / 2, m + c1 + c2, y + infoH);
-		doc.setFontSize(8); doc.setFont('helvetica', 'normal'); doc.setTextColor(0);
-		doc.setFont('helvetica', 'bold'); doc.text('Estudiante:', m + 1.5, y + 4); doc.setFont('helvetica', 'normal'); doc.text(this.safeText(report.studentName), m + 18, y + 4, { maxWidth: c1 - 19 });
-		doc.setFont('helvetica', 'bold'); doc.text('Grado:', m + c1 + 1.5, y + 4); doc.setFont('helvetica', 'normal'); doc.text(this.safeText(report.courseName), m + c1 + 12, y + 4, { maxWidth: c2 - 13 });
-		doc.setFont('helvetica', 'bold'); doc.text('Código:', m + c1 + c2 + 1.5, y + 4); doc.setFont('helvetica', 'normal'); doc.text(this.safeText(report.studentCode || ''), m + c1 + c2 + 12, y + 4, { maxWidth: c3 - 13 });
+		y = 35;
+		const metaY = y;
+		const leftW = contentW * 0.56;
+		const rightX = m + leftW + 5;
+		const rightW = contentW - leftW - 5;
+		doc.setFont('helvetica', 'bold');
+		doc.setFontSize(7.2);
+		doc.setTextColor(...apagado);
+		doc.text('ESTUDIANTE', m, metaY);
+		doc.setTextColor(15, 23, 42);
+		doc.setFontSize(11);
+		doc.text(this.safeText(report.studentName).toUpperCase(), m, metaY + 6, { maxWidth: leftW - 2 });
 		const siglaDocumento = documentTypeLabel(report.studentDocumentType).split(' - ')[0];
 		const documento = [siglaDocumento, report.studentDocument].filter(Boolean).join(' ');
-		doc.setFont('helvetica', 'bold'); doc.text('Documento:', m + 1.5, y + 9.5); doc.setFont('helvetica', 'normal'); doc.text(this.safeText(documento), m + 19, y + 9.5, { maxWidth: c1 - 20 });
-		doc.setFont('helvetica', 'bold'); doc.text('Sede:', m + c1 + 1.5, y + 9.5); doc.setFont('helvetica', 'normal'); doc.text(this.safeText(report.sede || ''), m + c1 + 10, y + 9.5, { maxWidth: c2 - 11 });
-		doc.setFont('helvetica', 'bold'); doc.text('Página:', m + c1 + c2 + 1.5, y + 9.5); doc.setFont('helvetica', 'normal'); doc.text('1 de 1', m + c1 + c2 + 12, y + 9.5);
+		doc.setFont('helvetica', 'normal');
+		doc.setFontSize(7.6);
+		doc.setTextColor(...apagado);
+		doc.text(
+			[this.safeText(documento) || 'Documento: -', report.studentCode ? `Cód: ${this.safeText(report.studentCode)}` : '']
+				.filter(Boolean)
+				.join('   ·   '),
+			m,
+			metaY + 11,
+			{ maxWidth: leftW - 2 },
+		);
+		dibujarBadge(`Grado: ${this.safeText(report.courseName)}`, m, metaY + 13, 42, superficie, [15, 23, 42], 6.5, 7);
+		doc.setFont('helvetica', 'bold');
+		doc.setFontSize(7.2);
+		doc.setTextColor(...apagado);
+		doc.text('DATOS DEL INFORME', rightX, metaY);
+		doc.setFont('helvetica', 'normal');
+		doc.setFontSize(8);
+		doc.setTextColor(15, 23, 42);
+		doc.text(`Sede: ${this.safeText(report.sede || '-')}`, rightX, metaY + 6, { maxWidth: rightW });
+		doc.text(
+			`Periodo: ${this.safeText(report.periodName || '-')}   ·   Año: ${report.year}`,
+			rightX,
+			metaY + 10.5,
+			{ maxWidth: rightW },
+		);
+		doc.setTextColor(...apagado);
+		doc.setFontSize(7);
+		marcasPagina.push({ pagina: 1, x: rightX, y: metaY + 15, w: rightW, prefijo: `Emisión: ${fecha} · ` });
+		y = metaY + 20;
 
-		y += infoH + 2;
-
-		// Grades table - 5 columns for Primer Informe
 		const cols = [
-			{ label: 'ÁREAS / ASIGNATURAS', w: contentW * 0.65, align: 'left' as const },
-			{ label: 'Fall', w: contentW * 0.07, align: 'center' as const },
-			{ label: 'IHS', w: contentW * 0.07, align: 'center' as const },
-			{ label: 'Nota', w: contentW * 0.09, align: 'center' as const },
-			{ label: 'Desempeño', w: contentW * 0.12, align: 'center' as const },
+			{ label: 'ÁREAS / ASIGNATURAS', w: contentW * 0.56, align: 'left' as const },
+			{ label: 'FALL', w: contentW * 0.08, align: 'center' as const },
+			{ label: 'IHS', w: contentW * 0.08, align: 'center' as const },
+			{ label: 'NOTA', w: contentW * 0.12, align: 'center' as const },
+			{ label: 'DESEMPEÑO', w: contentW * 0.16, align: 'center' as const },
 		];
-		const drawTableHeader = () => {
+		const dibujarCabeceraTabla = () => {
+			doc.setFillColor(...primary);
+			doc.roundedRect(m, y, contentW, 6.4, 2.2, 2.2, 'F');
+			doc.setFont('helvetica', 'bold');
+			doc.setFontSize(7.2);
+			doc.setTextColor(...textoPrimario);
 			let x = m;
-			doc.setFillColor(242, 242, 242); doc.setDrawColor(119); doc.setLineWidth(0.2);
-			doc.rect(m, y, contentW, 5.5, 'FD');
-			doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(0);
 			for (const col of cols) {
-				doc.rect(x, y, col.w, 5.5);
-				const tx = col.align === 'left' ? x + 2 : x + col.w / 2;
-				doc.text(col.label, tx, y + 3.8, { align: col.align, maxWidth: col.w - 2 });
+				const tx = col.align === 'left' ? x + 2.5 : x + col.w / 2;
+				doc.text(col.label, tx, y + 4.3, { align: col.align, maxWidth: col.w - 3 });
 				x += col.w;
 			}
-			y += 5.5;
+			y += 6.4;
 		};
-		drawTableHeader();
-
-		const ensureSpace = (h: number) => {
-			if (y + h > pageH - 42) { doc.addPage(); y = m; drawTableHeader(); }
-		};
-
-		for (const area of report.areas) {
-			ensureSpace(10);
-			const rowH = 5.5;
-			let x = m;
-			doc.setFillColor(251, 251, 251); doc.setDrawColor(221); doc.setLineWidth(0.15);
-			doc.rect(m, y, contentW, rowH, 'FD');
-			for (const col of cols) { doc.rect(x, y, col.w, rowH); x += col.w; }
-			const avg = area.average;
-			const perf = this.getPerformanceLabel(avg);
-			const isLow = avg != null && Number(avg) < 3;
-			doc.setFont('helvetica', 'bold'); doc.setFontSize(7.8); doc.setTextColor(0);
-			doc.text(this.safeText(area.areaName), m + 2, y + 3.8, { maxWidth: cols[0].w - 3 });
+		const dibujarCabeceraCompacta = () => {
+			dibujarOndasSuperiores(true);
+			doc.setTextColor(15, 23, 42);
+			doc.setFont('helvetica', 'bold');
+			doc.setFontSize(8);
+			doc.text(this.safeText(report.instituteName || 'INSTITUCIÓN EDUCATIVA').toUpperCase(), m + 2, 8, {
+				maxWidth: contentW * 0.62,
+			});
 			doc.setFont('helvetica', 'normal');
+			doc.setFontSize(7);
+			doc.setTextColor(...textoPrimario);
+			doc.text('INFORME VALORATIVO', pageW - m - 55, 8, { align: 'right', maxWidth: 55 });
+			marcasPagina.push({ pagina: doc.getNumberOfPages(), x: m + 2, y: 15.5, w: contentW * 0.62, prefijo: '' });
+			y = m + 17;
+		};
+		const ensureSpace = (h: number) => {
+			if (y + h > pageH - 78) {
+				doc.addPage();
+				dibujarCabeceraCompacta();
+				dibujarCabeceraTabla();
+			}
+		};
+
+		dibujarCabeceraTabla();
+		const rowH = 6.6;
+		for (const [indice, area] of report.areas.entries()) {
+			ensureSpace(rowH);
+			if (indice % 2 === 1) {
+				doc.setFillColor(...superficie);
+				doc.rect(m, y, contentW, rowH, 'F');
+			}
+			doc.setDrawColor(...linea);
+			doc.setLineWidth(0.1);
+			doc.line(m, y + rowH, m + contentW, y + rowH);
+			const avg = area.average;
+			const perf = resolvePerformanceLevel(avg, report.academicConfig, report.year);
+			const esBajo = perf?.key === 'bajo';
+			const docente = this.safeText(area.teacherName);
+			doc.setFont('helvetica', 'bold');
+			doc.setFontSize(7.8);
+			doc.setTextColor(15, 23, 42);
+			if (docente) {
+				doc.text(this.safeText(area.areaName), m + 2.5, y + 2.8, { maxWidth: cols[0].w - 4 });
+				doc.setFont('helvetica', 'normal');
+				doc.setFontSize(6.2);
+				doc.setTextColor(...apagado);
+				doc.text(`Doc.: ${docente}`, m + 2.5, y + 5.5, { maxWidth: cols[0].w - 4 });
+			} else {
+				doc.text(this.safeText(area.areaName), m + 2.5, y + 4.1, { maxWidth: cols[0].w - 4 });
+			}
 			const values = [
-				area.fall == null ? '' : String(area.fall),
-				area.weeklyHours == null ? '' : String(area.weeklyHours),
-				avg == null ? '' : Number(avg).toFixed(1),
-				perf,
+				area.fall == null ? '-' : String(area.fall),
+				area.weeklyHours == null ? '-' : String(area.weeklyHours),
+				avg == null ? '-' : Number(avg).toFixed(1),
+				perf?.shortLabel || '-',
 			];
 			for (let i = 1; i < cols.length; i++) {
 				const cx = m + cols.slice(0, i).reduce((s, cc) => s + cc.w, 0);
 				const col = cols[i];
-				if (isLow && (i === 3 || i === 4)) {
-					doc.setFillColor(229, 34, 19); doc.rect(cx, y, col.w, rowH, 'F');
-					doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold');
-				} else {
-					doc.setTextColor(0); doc.setFont('helvetica', i === 3 ? 'bold' : 'normal');
+				const centro = cx + col.w / 2;
+				if (i === 3 && esBajo && perf) {
+					const { fondo, texto } = parDesempeno(perf.color);
+					doc.setFillColor(...fondo);
+					doc.roundedRect(cx + 0.8, y + 1, col.w - 1.6, rowH - 2, 1.6, 1.6, 'F');
+					doc.setTextColor(...texto);
+					doc.setFont('helvetica', 'bold');
+					doc.setFontSize(7.8);
+					doc.text(values[i - 1], centro, y + 4.1, { align: 'center', maxWidth: col.w - 2 });
+					continue;
 				}
-				doc.text(String(values[i - 1] ?? ''), cx + col.w / 2, y + 3.8, { align: 'center', maxWidth: col.w - 1 });
+				if (i === 4 && perf) {
+					const { fondo, texto } = parDesempeno(perf.color);
+					dibujarBadge(perf.shortLabel, cx + 1.2, y + 1.2, col.w - 2.4, fondo, texto, rowH - 2.4, 6.3);
+					continue;
+				}
+				doc.setTextColor(15, 23, 42);
+				doc.setFont('helvetica', i === 3 ? 'bold' : 'normal');
+				doc.setFontSize(7.6);
+				doc.text(values[i - 1], centro, y + 4.1, { align: 'center', maxWidth: col.w - 2 });
 			}
-			doc.setTextColor(0); doc.setFont('helvetica', 'normal');
 			y += rowH;
-
-			// descriptor row placeholder (colspan 5) - only if there is real data in future
-			// intentionally no fake/internal text
 		}
 
-		// Summary
-		ensureSpace(12);
-		y += 2;
-		const sumW = contentW * 0.82; const sumX = m + (contentW - sumW) / 2;
-		doc.setDrawColor(85); doc.setFillColor(253, 253, 253);
-		doc.rect(sumX, y, sumW, 7, 'FD');
-		doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(0);
-		const place = report.place ? String(report.place) : '-';
-		const prom = report.generalAverage == null ? '-' : Number(report.generalAverage).toFixed(2);
-		const late = report.lateCount == null ? '-' : String(report.lateCount);
-		doc.text(`PUESTO DEL ALUMNO: ${place}  -  PROMEDIO DEL ALUMNO: ${prom}  -  LLEGADAS TARDE: ${late}`, pageW / 2, y + 4.7, { align: 'center' });
-		y += 10;
+		ensureSpace(54);
+		const metricaY = y + 2.5;
+		doc.setFillColor(...superficie);
+		doc.roundedRect(m, metricaY, contentW, 16, 2.5, 2.5, 'F');
+		const metricaW = contentW / 3;
+		const valorPromedio = report.generalAverage == null ? '-' : Number(report.generalAverage).toFixed(2);
+		const valorPuesto = report.place ? `${report.place}°` : '-';
+		const valorTardanzas = report.lateCount == null ? '-' : String(report.lateCount);
+		[
+			{ etiqueta: 'PROMEDIO GENERAL', valor: valorPromedio },
+			{ etiqueta: 'PUESTO EN EL GRADO', valor: valorPuesto },
+			{ etiqueta: 'LLEGADAS TARDE', valor: valorTardanzas },
+		].forEach ((metrica, i) => {
+			const cx = m + metricaW * (i + 0.5);
+			if (i > 0) {
+				doc.setDrawColor(...linea);
+				doc.setLineWidth(0.15);
+				doc.line(m + metricaW * i, metricaY + 3, m + metricaW * i, metricaY + 13);
+			}
+			doc.setTextColor(...apagado);
+			doc.setFont('helvetica', 'bold');
+			doc.setFontSize(6.6);
+			doc.text(metrica.etiqueta, cx, metricaY + 5, { align: 'center', maxWidth: metricaW - 4 });
+			doc.setTextColor(...primary);
+			doc.setFontSize(12);
+			doc.text(metrica.valor, cx, metricaY + 12, { align: 'center', maxWidth: metricaW - 4 });
+		});
+		y = metricaY + 16;
 		if (report.lateCount == null) {
-			doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(120);
-			doc.text('Sin sesiones de clase registradas en el periodo para este curso.', pageW / 2, y - 3.2, { align: 'center' });
-			doc.setTextColor(0);
+			doc.setFont('helvetica', 'italic');
+			doc.setFontSize(6.5);
+			doc.setTextColor(...apagado);
+			doc.text('Sin sesiones de clase registradas en el periodo para este curso.', m, y + 3.5);
+			y += 5;
 		}
 
-		// Observations
-		ensureSpace(20);
-		doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
-		doc.text('OBSERVACIONES:', m, y);
-		y += 1.5;
-		doc.setDrawColor(119); doc.rect(m, y, contentW, 12);
+		doc.setFont('helvetica', 'bold');
+		doc.setFontSize(8);
+		doc.setTextColor(...apagado);
+		doc.text('OBSERVACIONES', m, y + 3);
+		y += 4.5;
+		doc.setDrawColor(203, 213, 225);
+		doc.setLineWidth(0.2);
+		doc.roundedRect(m, y, contentW, 12, 2.5, 2.5, 'S');
 		y += 14;
-		doc.setFont('helvetica', 'normal'); doc.setFontSize(6.8); doc.setTextColor(51);
+
+		doc.setFillColor(...superficie);
+		doc.roundedRect(m, y, contentW, 6.5, 3.2, 3.2, 'F');
+		doc.setFont('helvetica', 'bold');
+		doc.setFontSize(5.8);
+		doc.setTextColor(...apagado);
+		doc.text('ESCALA MEN', m + 3, y + 4.2);
+		const escalaX = m + 24;
+		const escalaGap = 1.4;
+		const escalaAncho = (m + contentW - 3 - escalaX - escalaGap * 3) / 4;
+		PERFORMANCE_LEVEL_KEYS.forEach((key, indice) => {
+			const nivel = nivelesDesempeno[key];
+			const { fondo, texto } = parDesempeno(nivel.color);
+			const rango = `${Number(nivel.min).toFixed(1)}-${Number(nivel.max).toFixed(1)}`;
+			dibujarBadge(
+				`${shortPerformanceLabel(nivel, key)} ${rango}`,
+				escalaX + indice * (escalaAncho + escalaGap),
+				y + 1.4,
+				escalaAncho,
+				fondo,
+				texto,
+				3.8,
+				5,
+			);
+		});
+
+		const lineaFirmaY = pageH - 32;
+		const anchoFirma = contentW * 0.36;
+		const firmaIzqX = m + anchoFirma / 2;
+		const firmaDerX = pageW - m - anchoFirma / 2;
+		doc.setDrawColor(148, 163, 184);
+		doc.setLineWidth(0.2);
+		doc.line(m, lineaFirmaY, m + anchoFirma, lineaFirmaY);
+		doc.line(pageW - m - anchoFirma, lineaFirmaY, pageW - m, lineaFirmaY);
+		this.dibujarFirma(doc, 'rector', firmaIzqX, lineaFirmaY, report.branding, aplicaBranding);
+		this.dibujarFirma(doc, 'director', firmaDerX, lineaFirmaY, report.branding, aplicaBranding);
+		doc.setFont('helvetica', 'bold');
+		doc.setFontSize(7.2);
+		doc.setTextColor(15, 23, 42);
+		doc.text('Firma Rectoría', firmaIzqX, lineaFirmaY + 4.6, { align: 'center' });
+		doc.text('Director de Grado', firmaDerX, lineaFirmaY + 4.6, { align: 'center' });
+
 		const pieTexto = [
 			aplicaBranding ? report.branding?.config?.website : null,
 			aplicaBranding && report.branding?.config?.accessKey
@@ -916,28 +1134,24 @@ export class PeriodReportsService {
 		]
 			.filter(Boolean)
 			.join(' · ');
-		doc.text(this.safeText(pieTexto), m + contentW, y, { align: 'right' });
-		doc.setTextColor(0);
-
-		// Footer
-		const fy = pageH - 24;
-		doc.setFont('helvetica', 'bold'); doc.setFontSize(7.2);
-		doc.text('ESCALA DE DESEMPEÑO NACIONAL', m, fy);
-		doc.setFont('helvetica', 'normal'); doc.setFontSize(6.8);
-		doc.text('BAJO: (1.0 a 2.9)', m, fy + 3.5);
-		doc.text('BÁSICO: (3.0 a 3.9)', m, fy + 7);
-		doc.text('ALTO: (4.0 a 4.5)', m, fy + 10.5);
-		doc.text('SUPERIOR: (4.6 a 5.0)', m, fy + 14);
-
-		doc.line(pageW / 2 - 22, fy + 11, pageW / 2 + 22, fy + 11);
-		this.dibujarFirma(doc, 'rector', pageW / 2, fy, report.branding, aplicaBranding);
-		doc.text('Firma Rectoría', pageW / 2, fy + 14.5, { align: 'center' });
-
-		doc.line(pageW - m - 50, fy + 11, pageW - m, fy + 11);
-		this.dibujarFirma(doc, 'director', pageW - m - 25, fy, report.branding, aplicaBranding);
-		doc.setFont('helvetica', 'bold'); doc.setFontSize(7.2);
-		doc.setFont('helvetica', 'normal'); doc.setFontSize(6.8);
-		doc.text('Director de Grado', pageW - m - 25, fy + 14.5, { align: 'center' });
+		const totalPaginas = doc.getNumberOfPages();
+		for (let pagina = 1; pagina <= totalPaginas; pagina++) {
+			doc.setPage(pagina);
+			dibujarOndasInferiores();
+			if (pieTexto) {
+				doc.setTextColor(...textoPrimario);
+				doc.setFont('helvetica', 'normal');
+				doc.setFontSize(7);
+				doc.text(this.safeText(pieTexto), pageW / 2, pageH - 4.2, { align: 'center', maxWidth: contentW });
+			}
+		}
+		for (const marca of marcasPagina) {
+			doc.setPage(marca.pagina);
+			doc.setTextColor(...apagado);
+			doc.setFont('helvetica', 'normal');
+			doc.setFontSize(7);
+			doc.text(`${marca.prefijo}Página: ${marca.pagina} de ${totalPaginas}`, marca.x, marca.y, { maxWidth: marca.w });
+		}
 
 		this.aplicarMarcaDeAgua(doc, report.branding);
 		return Buffer.from(doc.output('arraybuffer'));
@@ -1108,6 +1322,7 @@ export class PeriodReportsService {
 				place: placeByStudent.get(student.id) ?? null,
 				totalStudents: allStudents.length,
 				branding,
+				academicConfig: course.institute?.academicConfig,
 			});
 			writeFileSync(absPath, pdf);
 
