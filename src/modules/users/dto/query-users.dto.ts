@@ -8,8 +8,10 @@ import {
 	IsInt,
 	IsArray,
 	IsEnum,
+	IsIn,
 } from 'class-validator';
 import { Role } from 'src/modules/auth/roles.decorator';
+import { DOCUMENT_TYPE_VALUES } from 'src/common/vars/document-types';
 
 export class QueryUserDto {
 	@ApiProperty({
@@ -48,6 +50,28 @@ export class QueryUserDto {
 		return value;
 	})
 	readonly code?: string[];
+	@ApiProperty({
+		description: 'Search user by identity document number',
+		required: false,
+	})
+	@IsOptional()
+	@IsString()
+	readonly document?: string;
+	@ApiProperty({
+		description: 'Identity document types',
+		required: false,
+		type: [String],
+	})
+	@IsOptional()
+	@IsArray()
+	@IsIn(DOCUMENT_TYPE_VALUES, { each: true })
+	@Transform(({ value }) => {
+		if (typeof value === 'string') {
+			return value.split(',');
+		}
+		return value;
+	})
+	readonly documentType?: string[];
 	@ApiProperty({
 		description: 'Roles of user',
 		required: false,

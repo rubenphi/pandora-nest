@@ -14,6 +14,8 @@ import { Area } from '../areas/area.entity';
 import { CourseArea } from '../courses/course-area.entity';
 import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
+import { normalizeDocumentType } from 'src/common/vars/document-types';
+import { Sede } from '../sedes/sede.entity';
 
 @Injectable()
 export class AuthService {
@@ -90,6 +92,8 @@ export class AuthService {
 				lastName: dto.user.lastName.trim(),
 				email: cleanEmail,
 				code: cleanCode,
+				document: dto.user.document?.trim() || cleanCode,
+				documentType: normalizeDocumentType(dto.user.documentType),
 				telephone: dto.user.telephone?.trim() || null,
 				password: dto.user.password,
 				rol: Role.Director,
@@ -103,6 +107,21 @@ export class AuthService {
 				owner: savedUser,
 			});
 			const savedInstitute = await manager.save(Institute, instituteEntity);
+
+			const sedeName = dto.sede?.name?.trim();
+			const daneCode = dto.sede?.daneCode?.trim();
+			if (!sedeName || !daneCode) {
+				throw new BadRequestException(
+					'Debe ingresar la sede inicial y su código DANE.',
+				);
+			}
+			const sedeEntity = manager.create(Sede, {
+				name: sedeName,
+				daneCode,
+				institute: savedInstitute,
+				exist: true,
+			});
+			const savedSede = await manager.save(Sede, sedeEntity);
 
 			await manager.update(User, savedUser.id, {
 				institute: savedInstitute,
@@ -121,6 +140,7 @@ export class AuthService {
 			const courseEntity = manager.create(Course, {
 				name: dto.course.name.trim(),
 				institute: savedInstitute,
+				sede: savedSede,
 				exist: true,
 			});
 			const savedCourse = await manager.save(Course, courseEntity);

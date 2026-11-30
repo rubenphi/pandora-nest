@@ -46,6 +46,7 @@ import {
   InstituteBrandingService,
   BrandingResponse,
 } from '../institutes/institute-branding.service';
+import { documentTypeLabel } from '../../common/vars/document-types';
 
 const STAFF_ROLES = [Role.Admin, Role.Director, Role.Coordinator];
 
@@ -144,7 +145,7 @@ export class PeriodReportsService {
 	private async getCourse(courseId: number, user: User) {
 		const course = await this.courseRepo.findOne({
 			where: { id: courseId },
-			relations: ['institute'],
+			relations: ['institute', 'sede'],
 		});
 		if (!course) throw new NotFoundException('Course not found');
 		if (user?.rol !== Role.Admin && user?.institute?.id !== course.institute?.id) {
@@ -740,6 +741,7 @@ export class PeriodReportsService {
 		year: number;
 		studentName: string;
 		studentDocument?: string | null;
+		studentDocumentType?: string | null;
 		studentCode?: string | null;
 		sede?: string | null;
 		areas: Array<{ areaId?: number; areaName: string; average: number | null; teacherName?: string | null; weeklyHours?: number | null; fall?: number | null; fromSnapshot: boolean; autoCreated?: boolean }>;
@@ -808,7 +810,9 @@ export class PeriodReportsService {
 		doc.setFont('helvetica', 'bold'); doc.text('Estudiante:', m + 1.5, y + 4); doc.setFont('helvetica', 'normal'); doc.text(this.safeText(report.studentName), m + 18, y + 4, { maxWidth: c1 - 19 });
 		doc.setFont('helvetica', 'bold'); doc.text('Grado:', m + c1 + 1.5, y + 4); doc.setFont('helvetica', 'normal'); doc.text(this.safeText(report.courseName), m + c1 + 12, y + 4, { maxWidth: c2 - 13 });
 		doc.setFont('helvetica', 'bold'); doc.text('Código:', m + c1 + c2 + 1.5, y + 4); doc.setFont('helvetica', 'normal'); doc.text(this.safeText(report.studentCode || ''), m + c1 + c2 + 12, y + 4, { maxWidth: c3 - 13 });
-		doc.setFont('helvetica', 'bold'); doc.text('Documento:', m + 1.5, y + 9.5); doc.setFont('helvetica', 'normal'); doc.text(this.safeText(report.studentDocument || ''), m + 19, y + 9.5, { maxWidth: c1 - 20 });
+		const siglaDocumento = documentTypeLabel(report.studentDocumentType).split(' - ')[0];
+		const documento = [siglaDocumento, report.studentDocument].filter(Boolean).join(' ');
+		doc.setFont('helvetica', 'bold'); doc.text('Documento:', m + 1.5, y + 9.5); doc.setFont('helvetica', 'normal'); doc.text(this.safeText(documento), m + 19, y + 9.5, { maxWidth: c1 - 20 });
 		doc.setFont('helvetica', 'bold'); doc.text('Sede:', m + c1 + 1.5, y + 9.5); doc.setFont('helvetica', 'normal'); doc.text(this.safeText(report.sede || ''), m + c1 + 10, y + 9.5, { maxWidth: c2 - 11 });
 		doc.setFont('helvetica', 'bold'); doc.text('Página:', m + c1 + c2 + 1.5, y + 9.5); doc.setFont('helvetica', 'normal'); doc.text('1 de 1', m + c1 + c2 + 12, y + 9.5);
 
@@ -1092,8 +1096,9 @@ export class PeriodReportsService {
 				year: dto.year,
 				studentName: `${student.name || ''} ${student.lastName || ''}`.trim() || `Estudiante ${student.id}`,
 				studentDocument: (student as any).document || (student as any).documento || null,
+				studentDocumentType: (student as any).documentType || null,
 				studentCode: (student as any).code || null,
-				sede: (course.institute as any)?.sede || branding?.config?.municipality || null,
+				sede: course.sede?.name || branding?.config?.municipality || null,
 				areas: areaRows,
 				generalAverage,
 				lateCount: attendanceSummary.hasLessonSessions

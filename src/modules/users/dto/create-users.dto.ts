@@ -6,7 +6,12 @@ import {
 	IsOptional,
 	ValidateIf,
 	IsNotEmpty,
+	IsIn,
 } from 'class-validator';
+import {
+	DOCUMENT_TYPE_VALUES,
+	DEFAULT_DOCUMENT_TYPE,
+} from 'src/common/vars/document-types';
 
 export class CreateUserDto {
 	@ApiProperty({
@@ -31,6 +36,22 @@ export class CreateUserDto {
 	})
 	@IsString()
 	readonly code: string;
+	@ApiProperty({
+		description: 'Identity document number (defaults to the user code)',
+		required: false,
+	})
+	@IsOptional()
+	@IsString()
+	readonly document?: string;
+	@ApiProperty({
+		description: 'Identity document type (#iTDoc select value)',
+		required: false,
+		enum: DOCUMENT_TYPE_VALUES,
+		default: DEFAULT_DOCUMENT_TYPE,
+	})
+	@IsOptional()
+	@IsIn(DOCUMENT_TYPE_VALUES)
+	readonly documentType?: string;
 	@ApiProperty({
 		description: 'Telephone number of user',
 		required: false,

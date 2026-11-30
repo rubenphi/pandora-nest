@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import { IsString, IsBoolean, IsInt } from 'class-validator';
 
 export class CreateCourseDto {
@@ -12,6 +13,12 @@ export class CreateCourseDto {
 	})
 	@IsInt()
 	readonly instituteId: number;
+	@ApiProperty({
+		description: 'Sede id of course',
+	})
+	@Type(() => Number)
+	@IsInt()
+	readonly sedeId: number;
 	@ApiProperty({
 		description: 'Indicates if the course is active or "deleted"',
 	})

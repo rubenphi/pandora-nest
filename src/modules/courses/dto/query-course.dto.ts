@@ -19,6 +19,14 @@ export class QueryCourseDto {
 	@IsInt()
 	readonly instituteId: number;
 	@ApiProperty({
+		description: 'Sede id of course',
+		required: false,
+	})
+	@IsOptional()
+	@Type(() => Number)
+	@IsInt()
+	readonly sedeId: number;
+	@ApiProperty({
 		description: 'Search course if exist or not',
 		required: false,
 	})

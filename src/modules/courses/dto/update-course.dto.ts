@@ -17,6 +17,13 @@ export class UpdateCourseDto {
 	@IsInt()
 	readonly instituteId: number;
 	@ApiProperty({
+		description: 'Sede id of course',
+	})
+	@IsOptional()
+	@Type(() => Number)
+	@IsInt()
+	readonly sedeId: number;
+	@ApiProperty({
 		description: 'Indicates if the course is active or "deleted"',
 	})
 	@IsOptional()

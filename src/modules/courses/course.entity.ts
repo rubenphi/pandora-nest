@@ -14,6 +14,7 @@ import { Lesson } from 'src/modules/lessons/lesson.entity';
 import { Area } from 'src/modules/areas/area.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
 import { Institute } from '../institutes/institute.entity';
+import { Sede } from '../sedes/sede.entity';
 import { CourseAreaTeacher } from './course-area-teacher.entity';
 import { CourseArea } from './course-area.entity'; // New import
 
@@ -26,6 +27,9 @@ export class Course {
 	@ManyToOne(() => Institute, (institute) => institute.courses)
 	@JoinColumn({ name: 'instituteId' })
 	institute: Institute;
+	@ManyToOne(() => Sede, (sede) => sede.courses, { nullable: false })
+	@JoinColumn({ name: 'sedeId' })
+	sede: Sede;
 	@Column({ nullable: false })
 	exist: boolean;
 	@OneToMany(() => Group, (group) => group.course)

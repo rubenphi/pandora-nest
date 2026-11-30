@@ -27,6 +27,10 @@ import { Role } from '../auth/roles.decorator';
 import { UserToGroupDto } from './dto/user-to-group.dto';
 import { AssignmentType } from './dto/deactivate-user-assignments.dto';
 import { Group } from '../groups/group.entity';
+import {
+	DEFAULT_DOCUMENT_TYPE,
+	normalizeDocumentType,
+} from '../../common/vars/document-types';
 
 @Injectable()
 export class UsersService {
@@ -48,7 +52,16 @@ export class UsersService {
 
 	async getUsers(queryUser: QueryUserDto): Promise<User[]> {
 		if (Object.entries(queryUser).length != 0) {
-			const { rol, instituteId, name, lastName, code, ...rest } = queryUser;
+			const {
+				rol,
+				instituteId,
+				name,
+				lastName,
+				code,
+				document,
+				documentType,
+				...rest
+			} = queryUser;
 			return await this.userRepository.find({
 				where: {
 					...rest,
@@ -56,6 +69,8 @@ export class UsersService {
 					lastName: lastName ? ILike(`%${lastName}%`) : undefined,
 					rol: rol ? In(rol) : undefined,
 					code: code ? In(code) : undefined,
+					document: document ? ILike(`%${document}%`) : undefined,
+					documentType: documentType ? In(documentType) : undefined,
 					institute: instituteId ? { id: instituteId } : undefined,
 				},
 				relations: ['institute'],
@@ -99,6 +114,13 @@ export class UsersService {
 		}
 		return userToReturn;
 	}
+
+	/** Todo usuario tiene documento; si no viene en el payload se usa su código. */
+	private resolveDocument(document: string | undefined | null, code: string): string {
+		const value = (document || '').trim();
+		return value || (code || '').trim();
+	}
+
 	async createUser(userDto: CreateUserDto, userLoged: User): Promise<User> {
 		const countUsers = await this.userRepository.count();
 
@@ -161,6 +183,8 @@ export class UsersService {
 			lastName: userDto.lastName,
 			email: userDto.email,
 			code: userDto.code,
+			document: this.resolveDocument(userDto.document, userDto.code),
+			documentType: normalizeDocumentType(userDto.documentType),
 			telephone: userDto.telephone,
 			institute,
 			password: userDto.password,
@@ -212,6 +236,24 @@ export class UsersService {
 				if (userItemDto.password) targetUser.password = userItemDto.password;
 				targetUser.exist = userItemDto.exist;
 				targetUser.rol = userItemDto.systemRol;
+
+				// La importación no debe sobrescribir documentos ya corregidos
+				// manualmente cuando la columna del archivo viene vacía.
+				const importedDocument = (userItemDto.document || '').trim();
+				if (importedDocument) {
+					targetUser.document = importedDocument;
+				} else if (!targetUser.document) {
+					targetUser.document = userItemDto.code;
+				}
+				if (
+					userItemDto.documentType !== undefined &&
+					String(userItemDto.documentType).trim() !== ''
+				) {
+					targetUser.documentType = normalizeDocumentType(userItemDto.documentType);
+				} else if (!targetUser.documentType) {
+					targetUser.documentType = DEFAULT_DOCUMENT_TYPE;
+				}
+
 				targetUser = await this.userRepository.save(targetUser);
 			} else {
 				// Prevent crashing whole bulk import if email is already taken by another user
@@ -236,6 +278,8 @@ export class UsersService {
 					lastName: userItemDto.lastName,
 					email: safeEmail,
 					code: userItemDto.code,
+					document: userItemDto.document,
+					documentType: userItemDto.documentType,
 					password: userItemDto.password,
 					exist: userItemDto.exist,
 					instituteInvitation: userItemDto.instituteInvitation, // This will be undefined for bulk imports, which is fine
@@ -362,6 +406,14 @@ export class UsersService {
 			lastName: userDto.lastName,
 			email: userDto.email,
 			code: userDto.code,
+			document:
+				userDto.document !== undefined
+					? this.resolveDocument(userDto.document, userDto.code || '')
+					: undefined,
+			documentType:
+				userDto.documentType !== undefined
+					? normalizeDocumentType(userDto.documentType)
+					: undefined,
 			rol: userDto.rol,
 			password: userDto.password,
 			exist: userDto.exist,

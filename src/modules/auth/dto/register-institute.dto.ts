@@ -9,7 +9,13 @@ import {
 	IsString,
 	ValidateIf,
 	ValidateNested,
+	IsIn,
+	Matches,
 } from 'class-validator';
+import {
+	DOCUMENT_TYPE_VALUES,
+	DEFAULT_DOCUMENT_TYPE,
+} from 'src/common/vars/document-types';
 
 export class OnboardingUserDto {
 	@ApiProperty({ description: 'Name of user' })
@@ -33,6 +39,21 @@ export class OnboardingUserDto {
 	@IsNotEmpty()
 	readonly code: string;
 
+	@ApiProperty({ description: 'Identity document number', required: false })
+	@IsOptional()
+	@IsString()
+	readonly document?: string;
+
+	@ApiProperty({
+		description: 'Identity document type (#iTDoc select value)',
+		required: false,
+		enum: DOCUMENT_TYPE_VALUES,
+		default: DEFAULT_DOCUMENT_TYPE,
+	})
+	@IsOptional()
+	@IsIn(DOCUMENT_TYPE_VALUES)
+	readonly documentType?: string;
+
 	@ApiProperty({ description: 'Telephone number of user', required: false })
 	@IsOptional()
 	@IsString()
@@ -49,6 +70,20 @@ export class OnboardingInstituteDto {
 	@IsString()
 	@IsNotEmpty()
 	readonly name: string;
+}
+
+export class OnboardingSedeDto {
+	@ApiProperty({ description: 'Initial sede name' })
+	@IsString()
+	@IsNotEmpty()
+	readonly name: string;
+
+	@ApiProperty({ description: 'Código DANE de la sede (12 dígitos)' })
+	@IsString()
+	@Matches(/^\d{12}$/, {
+		message: 'El código DANE debe tener 12 dígitos',
+	})
+	readonly daneCode: string;
 }
 
 export class OnboardingCourseDto {
@@ -68,6 +103,11 @@ export class RegisterInstituteDto {
 	@ValidateNested()
 	@Type(() => OnboardingInstituteDto)
 	readonly institute: OnboardingInstituteDto;
+
+	@ApiProperty({ type: OnboardingSedeDto })
+	@ValidateNested()
+	@Type(() => OnboardingSedeDto)
+	readonly sede: OnboardingSedeDto;
 
 	@ApiProperty({ type: [String], description: 'Academic periods per year' })
 	@IsArray()

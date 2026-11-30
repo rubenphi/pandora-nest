@@ -33,6 +33,7 @@ import { AttendanceModule } from './modules/attendance/attendance.module';
 import { ObservationsModule } from './modules/observations/observations.module';
 import { LessonPlansModule } from './modules/lesson-plans/lesson-plans.module';
 import { PeriodReportsModule } from './modules/period-reports/period-reports.module';
+import { SedesModule } from './modules/sedes/sedes.module';
 import { entities } from './database/entities';
 import { getDataDir, isValidSqlite } from './common/utils/paths.util';
 import { AppInitializerService } from './database/app-initializer.service';
@@ -125,6 +126,7 @@ import { createNodeSqliteShim } from './database/node-sqlite.shim';
 		ObservationsModule,
 		LessonPlansModule,
 		PeriodReportsModule,
+		SedesModule,
 		TypeOrmModule.forFeature([User, Institute, SurveyTemplate]),
 	],
 	providers: [AppInitializerService],

@@ -12,6 +12,7 @@ import { UserToGroup } from '../users/userToGroup.entity';
 import { CourseAreaTeacher } from './course-area-teacher.entity';
 import { CourseArea } from './course-area.entity';
 import { CourseAreaWeeklyHours } from './course-area-weekly-hours.entity';
+import { Sede } from '../sedes/sede.entity';
 import { CourseAccessModule } from 'src/common/authorization/course-access.module';
 
 @Module({
@@ -20,6 +21,7 @@ import { CourseAccessModule } from 'src/common/authorization/course-access.modul
 			Course,
 			Area,
 			Institute,
+			Sede,
 			UserToGroup,
 			UserToCourse,
 			User,

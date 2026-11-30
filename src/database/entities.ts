@@ -39,6 +39,7 @@ import { Quiz } from '../modules/quizzes/quiz.entity';
 import { QuizScan } from '../modules/quizzes/quiz-scan.entity';
 import { ReinforcementGradableItem } from '../modules/reinforcement/reinforcement-gradable-item.entity';
 import { Reinforcement } from '../modules/reinforcement/reinforcement.entity';
+import { Sede } from '../modules/sedes/sede.entity';
 import { StudentCriterionPermission } from '../modules/student-criterion-scores/student-criterion-permission.entity';
 import { StudentCriterionScore } from '../modules/student-criterion-scores/student-criterion-score.entity';
 import { SurveyResponse } from '../modules/surveys/survey-response.entity';
@@ -90,6 +91,7 @@ export const entities = [
 	QuizScan,
 	ReinforcementGradableItem,
 	Reinforcement,
+	Sede,
 	StudentCriterionPermission,
 	StudentCriterionScore,
 	SurveyResponse,

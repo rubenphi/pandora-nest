@@ -6,6 +6,7 @@ import { Institute } from './modules/institutes/institute.entity';
 import { User } from './modules/users/user.entity';
 import { Role } from './modules/auth/roles.decorator';
 import { SurveyTemplate } from './modules/surveys/survey-template.entity';
+import { DEFAULT_DOCUMENT_TYPE } from './common/vars/document-types';
 
 async function bootstrap() {
 	// Set NODE_ENV to production for seeding context, so it uses the correct .env path
@@ -42,6 +43,8 @@ async function bootstrap() {
 			lastName: adminLastName,
 			email: adminEmail,
 			code: adminCode,
+			document: adminCode,
+			documentType: DEFAULT_DOCUMENT_TYPE,
 			password: adminPassword, // The entity should handle hashing on pre-save
 			rol: Role.Admin,
 			exist: true, // Set exist to true by default

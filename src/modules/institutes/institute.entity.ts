@@ -27,6 +27,7 @@ import { Grade } from '../grades/grade.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
 import { UserToGroup } from '../users/userToGroup.entity';
 import { StudentCriterionScore } from '../student-criterion-scores/student-criterion-score.entity';
+import { Sede } from '../sedes/sede.entity';
 import { BrandingConfig } from './branding.interface';
 
 export interface DimensionWeights {
@@ -116,6 +117,8 @@ export class Institute {
 	answers: Answer[];
 	@OneToMany(() => Course, (course) => course.institute)
 	courses: Course[];
+	@OneToMany(() => Sede, (sede) => sede.institute)
+	sedes: Sede[];
 	@OneToMany(() => Area, (area) => area.institute)
 	areas: Area[];
 	@OneToMany(() => Group, (group) => group.institute)

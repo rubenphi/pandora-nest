@@ -17,6 +17,7 @@ import { Answer } from 'src/modules/answers/answer.entity';
 import { hash } from 'bcryptjs';
 import { Institute } from '../institutes/institute.entity';
 import { StudentCriterionScore } from '../student-criterion-scores/student-criterion-score.entity';
+import { DEFAULT_DOCUMENT_TYPE } from 'src/common/vars/document-types';
 //estamos en autenticacion
 @Entity()
 export class User {
@@ -30,6 +31,12 @@ export class User {
 	email: string;
 	@Column({ nullable: false })
 	code: string;
+	/** Número de documento de identidad. Históricamente equivale al código. */
+	@Column({ type: 'varchar', nullable: true })
+	document: string;
+	/** Valor del select #iTDoc: 0 DI, 1 RC, 2 TI, ... */
+	@Column({ type: 'varchar', nullable: false, default: DEFAULT_DOCUMENT_TYPE })
+	documentType: string;
 	@Column({ nullable: true })
 	telephone: string;
 	@ManyToOne(() => Institute)

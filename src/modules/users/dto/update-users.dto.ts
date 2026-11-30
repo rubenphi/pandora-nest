@@ -6,7 +6,9 @@ import {
 	IsEmail,
 	IsOptional,
 	IsInt,
+	IsIn,
 } from 'class-validator';
+import { DOCUMENT_TYPE_VALUES } from 'src/common/vars/document-types';
 
 export class UpdateUserDto {
 	@ApiProperty({
@@ -33,6 +35,21 @@ export class UpdateUserDto {
 	@IsOptional()
 	@IsString()
 	readonly code: string;
+	@ApiProperty({
+		description: 'Identity document number',
+		required: false,
+	})
+	@IsOptional()
+	@IsString()
+	readonly document?: string;
+	@ApiProperty({
+		description: 'Identity document type (#iTDoc select value)',
+		required: false,
+		enum: DOCUMENT_TYPE_VALUES,
+	})
+	@IsOptional()
+	@IsIn(DOCUMENT_TYPE_VALUES)
+	readonly documentType?: string;
 	@ApiProperty({
 		description: 'Telephone number of user',
 		required: false,

@@ -33,6 +33,7 @@ import { AssignAreaTeacherDto } from './dto/assign-area-teacher.dto';
 import { CourseArea } from './course-area.entity'; // New import
 import { CourseAreaWeeklyHours } from './course-area-weekly-hours.entity';
 import { CourseAccessService } from 'src/common/authorization/course-access.service';
+import { Sede } from '../sedes/sede.entity';
 
 @Injectable()
 export class CoursesService {
@@ -49,6 +50,8 @@ export class CoursesService {
 		private readonly areaRepository: Repository<Area>,
 		@InjectRepository(Institute)
 		private readonly instituteRepository: Repository<Institute>,
+		@InjectRepository(Sede)
+		private readonly sedeRepository: Repository<Sede>,
 		@InjectRepository(CourseAreaTeacher)
 		private readonly courseAreaTeacherRepository: Repository<CourseAreaTeacher>,
 		@InjectRepository(CourseArea) // New repository injection
@@ -420,19 +423,20 @@ export class CoursesService {
 			};
 			if (queryCourse.name) where.name = queryCourse.name;
 			if (queryCourse.exist !== undefined) where.exist = queryCourse.exist;
+			if (queryCourse.sedeId !== undefined) where.sede = { id: queryCourse.sedeId };
 			return await this.courseRepository.find({
 				where,
-				relations: ['institute', 'courseAreas', 'courseAreas.area'],
+				relations: ['institute', 'sede', 'courseAreas', 'courseAreas.area'],
 			});
 		} else {
-			return await this.courseRepository.find({ relations: ['institute', 'courseAreas', 'courseAreas.area'] });
+			return await this.courseRepository.find({ relations: ['institute', 'sede', 'courseAreas', 'courseAreas.area'] });
 		}
 	}
 	async getCourse(id: number, user: User): Promise<Course> {
 		const course: Course = await this.courseRepository
 			.findOneOrFail({
 				where: { id },
-				relations: ['institute'],
+				relations: ['institute', 'sede'],
 			})
 			.catch(() => {
 				throw new NotFoundException('Course not found');
@@ -458,17 +462,30 @@ export class CoursesService {
 				throw new NotFoundException('Institute not found');
 			});
 
+		const sede: Sede = await this.sedeRepository.findOne({
+			where: { id: courseDto.sedeId },
+			relations: ['institute'],
+		});
+		if (!sede) {
+			throw new NotFoundException('Sede not found');
+		}
+		if (sede.institute?.id !== institute.id) {
+			throw new BadRequestException(
+				'The sede does not belong to the selected institute',
+			);
+		}
+
 		const trimmedName = courseDto.name ? courseDto.name.trim() : '';
 		if (!trimmedName) {
 			throw new BadRequestException('Course name cannot be empty');
 		}
 
-		// Prevenir cursos duplicados con el mismo nombre en la misma institución
+		// Prevenir cursos duplicados con el mismo nombre en la misma sede
 		const existingCourse = await this.courseRepository
 			.createQueryBuilder('course')
-			.leftJoin('course.institute', 'institute')
-			.where('institute.id = :instituteId', {
-				instituteId: courseDto.instituteId,
+			.leftJoin('course.sede', 'sede')
+			.where('sede.id = :sedeId', {
+				sedeId: sede.id,
 			})
 			.andWhere('LOWER(TRIM(course.name)) = LOWER(:name)', {
 				name: trimmedName,
@@ -486,6 +503,7 @@ export class CoursesService {
 		const course: Course = this.courseRepository.create({
 			name: trimmedName,
 			institute,
+			sede,
 			exist: courseDto.exist,
 		});
 		return await this.courseRepository.save(course);
@@ -495,30 +513,65 @@ export class CoursesService {
 		courseDto: UpdateCourseDto,
 		user: User,
 	): Promise<Course> {
-		if (
-			user.rol !== Role.Admin &&
-			user.institute.id !== courseDto.instituteId
-		) {
-			throw new ForbiddenException('You are not allowed to update this course');
-		}
-		const institute: Institute = await this.instituteRepository
+		const course: Course = await this.courseRepository
 			.findOneOrFail({
-				where: { id: courseDto.instituteId },
+				where: { id },
+				relations: ['institute', 'sede'],
 			})
 			.catch(() => {
-				throw new NotFoundException('Institute not found');
+				throw new NotFoundException(
+					'The course you want to update does not exist',
+				);
 			});
-		const course: Course = await this.courseRepository.preload({
-			id: id,
-			name: courseDto.name,
-			institute,
-			exist: courseDto.exist,
-		});
-		if (!course) {
-			throw new NotFoundException(
-				'The course you want to update does not exist',
-			);
+
+		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+			throw new ForbiddenException('You are not allowed to update this course');
 		}
+
+		let institute: Institute = course.institute;
+		let sede: Sede = course.sede;
+
+		if (
+			courseDto.instituteId !== undefined &&
+			courseDto.instituteId !== institute.id
+		) {
+			institute = await this.instituteRepository
+				.findOneOrFail({ where: { id: courseDto.instituteId } })
+				.catch(() => {
+					throw new NotFoundException('Institute not found');
+				});
+			if (user.rol !== Role.Admin && user.institute.id !== institute.id) {
+				throw new ForbiddenException(
+					'You are not allowed to update this course',
+				);
+			}
+		}
+
+		if (courseDto.sedeId !== undefined && courseDto.sedeId !== sede?.id) {
+			sede = await this.sedeRepository.findOne({
+				where: { id: courseDto.sedeId },
+				relations: ['institute'],
+			});
+			if (!sede) {
+				throw new NotFoundException('Sede not found');
+			}
+			if (courseDto.instituteId === undefined) {
+				institute = sede.institute;
+			} else if (sede.institute?.id !== institute.id) {
+				throw new BadRequestException(
+					'The sede does not belong to the selected institute',
+				);
+			}
+		}
+
+		if (!sede) {
+			throw new BadRequestException('The course must belong to a sede');
+		}
+		if (courseDto.name !== undefined) course.name = courseDto.name;
+		if (courseDto.exist !== undefined) course.exist = courseDto.exist;
+		course.institute = institute;
+		course.sede = sede;
+
 		return this.courseRepository.save(course);
 	}
 

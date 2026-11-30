@@ -6,6 +6,7 @@ import { Institute } from '../modules/institutes/institute.entity';
 import { Role } from '../modules/auth/roles.decorator';
 import { SurveyTemplate } from '../modules/surveys/survey-template.entity';
 import { compare, hash } from 'bcryptjs';
+import { DEFAULT_DOCUMENT_TYPE } from '../common/vars/document-types';
 
 @Injectable()
 export class AppInitializerService implements OnApplicationBootstrap {
@@ -22,6 +23,14 @@ export class AppInitializerService implements OnApplicationBootstrap {
 	) {}
 
 	async onApplicationBootstrap() {
+		// Debe ir antes de cualquier consulta a `user`: la entidad ya incluye
+		// document/documentType y una BD antigua aún no tiene esas columnas.
+		try {
+			await this.ensureUserDocumentColumns();
+		} catch (error) {
+			this.logger.warn('No se pudieron verificar las columnas de documento de user:', error);
+		}
+
 		try {
 			const count = await this.userRepository.count();
 			this.logger.log(`Total usuarios en base de datos: ${count}`);
@@ -58,6 +67,8 @@ export class AppInitializerService implements OnApplicationBootstrap {
 						lastName: 'Pandora',
 						email: 'admin@pandora.local',
 						code: 'ADM001',
+						document: 'ADM001',
+						documentType: DEFAULT_DOCUMENT_TYPE,
 						password: 'admin',
 						rol: Role.Admin,
 						exist: true,
@@ -147,6 +158,48 @@ export class AppInitializerService implements OnApplicationBootstrap {
 			if (!table) return;
 			await queryRunner.query(
 				`UPDATE "user_to_course" SET "rol" = 'directorCurso' WHERE "rol" = 'director'`,
+			);
+		} finally {
+			await queryRunner.release();
+		}
+	}
+
+	/**
+	 * Garantiza que las bases existentes (sin migraciones aplicadas) tengan las
+	 * columnas de documento y que los usuarios históricos queden con documento
+	 * igual a su código y tipo TI. Solo rellena valores ausentes: las correcciones
+	 * posteriores que el administrador haga a otros roles se conservan.
+	 */
+	private async ensureUserDocumentColumns() {
+		const queryRunner = this.dataSource.createQueryRunner();
+		await queryRunner.connect();
+		try {
+			const table = await queryRunner.getTable('user');
+			if (!table) return;
+
+			const esPostgres = this.dataSource.options.type === 'postgres';
+			const addIfNotExists = esPostgres
+				? 'ADD COLUMN IF NOT EXISTS'
+				: 'ADD COLUMN';
+
+			if (!table.findColumnByName('document')) {
+				await queryRunner.query(
+					`ALTER TABLE "user" ${addIfNotExists} "document" varchar`,
+				);
+				this.logger.log('Columna user.document agregada.');
+			}
+			if (!table.findColumnByName('documentType')) {
+				await queryRunner.query(
+					`ALTER TABLE "user" ${addIfNotExists} "documentType" varchar NOT NULL DEFAULT '${DEFAULT_DOCUMENT_TYPE}'`,
+				);
+				this.logger.log('Columna user.documentType agregada.');
+			}
+
+			await queryRunner.query(
+				`UPDATE "user" SET "document" = "code" WHERE "document" IS NULL OR "document" = ''`,
+			);
+			await queryRunner.query(
+				`UPDATE "user" SET "documentType" = '${DEFAULT_DOCUMENT_TYPE}' WHERE "documentType" IS NULL OR "documentType" = ''`,
 			);
 		} finally {
 			await queryRunner.release();
@@ -678,6 +731,8 @@ export class AppInitializerService implements OnApplicationBootstrap {
 			lastName: 'Pandora',
 			email: 'admin@pandora.local',
 			code: 'ADM001',
+			document: 'ADM001',
+			documentType: DEFAULT_DOCUMENT_TYPE,
 			password: 'admin',
 			rol: Role.Admin,
 			exist: true,
