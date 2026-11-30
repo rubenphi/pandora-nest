@@ -5,7 +5,10 @@ export enum Role {
 	User = 'user',
 	Teacher = 'teacher',
 	Student = 'student',
+	// Rol global: rector/directivo institucional (máximo cargo bajo Admin).
 	Director = 'director',
+	// Rol solo de asignación a curso; no otorga permisos globales.
+	DirectorCurso = 'directorCurso',
 	Coordinator = 'coordinator',
 }
 

@@ -6,11 +6,13 @@ import { AttendanceRecord } from '../modules/attendance/attendance-record.entity
 import { AttendanceSession } from '../modules/attendance/attendance-session.entity';
 import { CourseAreaTeacher } from '../modules/courses/course-area-teacher.entity';
 import { CourseArea } from '../modules/courses/course-area.entity';
+import { CourseAreaWeeklyHours } from '../modules/courses/course-area-weekly-hours.entity';
 import { Course } from '../modules/courses/course.entity';
 import { Criterion } from '../modules/criteria/criterion.entity';
 import { Grade } from '../modules/grades/grade.entity';
 import { Group } from '../modules/groups/group.entity';
 import { Institute } from '../modules/institutes/institute.entity';
+import { BrandingAudit } from '../modules/institutes/branding-audit.entity';
 import { Invitation } from '../modules/invitations/invitation.entity';
 import { InvitationAudit } from '../modules/invitations/invitation-audit.entity';
 import { FixedOrderGrant } from '../modules/invitations/fixed-order-grant.entity';
@@ -55,11 +57,13 @@ export const entities = [
 	AttendanceSession,
 	CourseAreaTeacher,
 	CourseArea,
+	CourseAreaWeeklyHours,
 	Course,
 	Criterion,
 	Grade,
 	Group,
 	Institute,
+	BrandingAudit,
 	Invitation,
 	InvitationAudit,
 	FixedOrderGrant,

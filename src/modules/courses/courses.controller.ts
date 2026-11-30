@@ -22,6 +22,7 @@ import {
 	RemoveUserFromCourseDto,
 	UpdateCourseDto,
 	UpdateCourseAreaTeacherDto,
+	UpdateCourseAreaWeeklyHoursDto,
 	AssignAreaToCourseDto, // Import UpdateCourseAreaTeacherDto
 } from './dto';
 import { Auth, User } from 'src/common/decorators';
@@ -119,6 +120,31 @@ export class CoursesController {
 	): Promise<CourseArea[]> {
 		// Changed return type
 		return this.courseService.addAreaToCourse(id, assignAreaDtos, user);
+	}
+	@Roles(Role.Admin, Role.Director, Role.Coordinator)
+	@Auth()
+	@Get(':id/weekly-hours')
+	@ApiOperation({ summary: 'Get weekly teaching hours (IHS) by course and year' })
+	@ApiResponse({ status: 200, description: 'Return weekly hours per area.' })
+	getWeeklyHoursByCourse(
+		@Param('id') id: number,
+		@User() user: UserEntity,
+		@Query('year', new ParseIntPipe({ optional: true })) year?: number,
+	): Promise<Array<{ areaId: number; weeklyHours: number }>> {
+		return this.courseService.getWeeklyHoursByCourse(id, user, year);
+	}
+	@Roles(Role.Admin, Role.Director, Role.Coordinator)
+	@Auth()
+	@Patch(':id/areas/:areaId/weekly-hours')
+	@ApiOperation({ summary: 'Create or update the IHS of a course area for a year' })
+	@ApiResponse({ status: 200, description: 'Weekly hours saved.' })
+	updateWeeklyHours(
+		@Param('id') id: number,
+		@Param('areaId') areaId: number,
+		@Body() dto: UpdateCourseAreaWeeklyHoursDto,
+		@User() user: UserEntity,
+	): Promise<{ courseId: number; areaId: number; year: number; weeklyHours: number | null }> {
+		return this.courseService.updateWeeklyHours(id, areaId, dto, user);
 	}
 	@Roles(Role.Admin, Role.Director, Role.Coordinator)
 	@Auth()

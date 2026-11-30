@@ -39,4 +39,14 @@ export class GeneratePeriodReportsDto {
 	@IsOptional()
 	@IsBoolean()
 	allowMissingSnapshots?: boolean;
+
+	@ApiProperty({ required: false, description: 'Mark this generation as a regeneration after a correction' })
+	@IsOptional()
+	@IsBoolean()
+	regenerate?: boolean;
+
+	@ApiProperty({ required: false, description: 'Origin of the regeneration, used in audit detail' })
+	@IsOptional()
+	@IsString()
+	reason?: string;
 }

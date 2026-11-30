@@ -37,6 +37,9 @@ export class AttendanceSession {
 	@Column({ type: 'varchar', length: 10, nullable: true })
 	closingTime: string | null; // HH:mm (cierre de jornada o fin de clase)
 
+	@Column({ type: 'varchar', length: 10, nullable: true })
+	startTime: string | null; // HH:mm (inicio de bloque; null = única sesión del día)
+
 	@Column({ type: 'int' })
 	year: number;
 

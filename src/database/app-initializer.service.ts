@@ -111,6 +111,12 @@ export class AppInitializerService implements OnApplicationBootstrap {
 		}
 
 		try {
+			await this.ensureAttendanceSessionColumns();
+		} catch (error) {
+			this.logger.warn('No se pudo verificar la columna attendance_sessions.startTime:', error);
+		}
+
+		try {
 			await this.ensureLessonPlanTables();
 		} catch (error) {
 			this.logger.warn('No se pudieron verificar las tablas de lesson plans:', error);
@@ -120,6 +126,30 @@ export class AppInitializerService implements OnApplicationBootstrap {
 			await this.ensureInstituteColumns();
 		} catch (error) {
 			this.logger.warn('No se pudieron verificar las columnas de institute:', error);
+		}
+
+		try {
+			await this.normalizeCourseDirectorRole();
+		} catch (error) {
+			this.logger.warn('No se pudo normalizar el rol directorCurso:', error);
+		}
+	}
+
+	/**
+	 * `director` es el rector institucional (User.rol); en una asignación a curso
+	 * el equivalente es `directorCurso` y no concede permisos globales.
+	 */
+	private async normalizeCourseDirectorRole() {
+		const queryRunner = this.dataSource.createQueryRunner();
+		await queryRunner.connect();
+		try {
+			const table = await queryRunner.getTable('user_to_course');
+			if (!table) return;
+			await queryRunner.query(
+				`UPDATE "user_to_course" SET "rol" = 'directorCurso' WHERE "rol" = 'director'`,
+			);
+		} finally {
+			await queryRunner.release();
 		}
 	}
 
@@ -139,6 +169,34 @@ export class AppInitializerService implements OnApplicationBootstrap {
 				);
 				this.logger.log('Columna institute.academicConfig agregada.');
 			}
+			if (!table.findColumnByName('brandingConfig')) {
+				await queryRunner.query(
+					driver === 'postgres'
+						? `ALTER TABLE "institute" ADD COLUMN IF NOT EXISTS "brandingConfig" text`
+						: `ALTER TABLE "institute" ADD COLUMN "brandingConfig" text`,
+				);
+				this.logger.log('Columna institute.brandingConfig agregada.');
+			}
+
+			const idColumna = driver === 'postgres'
+				? 'SERIAL PRIMARY KEY'
+				: 'INTEGER PRIMARY KEY AUTOINCREMENT';
+			const fecha = driver === 'postgres' ? 'timestamptz' : 'datetime';
+			const fechaDefault = driver === 'postgres'
+				? 'now()'
+				: "datetime('now')";
+			await queryRunner.query(`
+				CREATE TABLE IF NOT EXISTS "branding_audit" (
+					"id" ${idColumna},
+					"action" varchar NOT NULL,
+					"actorId" INTEGER,
+					"actorRole" varchar,
+					"instituteId" INTEGER,
+					"result" varchar,
+					"detail" text,
+					"createdAt" ${fecha} NOT NULL DEFAULT ${driver === 'postgres' ? fechaDefault : `(${fechaDefault})`}
+				)
+			`);
 		} finally {
 			await queryRunner.release();
 		}
@@ -460,6 +518,7 @@ export class AppInitializerService implements OnApplicationBootstrap {
 					"scope" varchar(20) NOT NULL DEFAULT 'general',
 					"date" varchar(10) NOT NULL,
 					"closingTime" varchar(10),
+					"startTime" varchar(10),
 					"year" integer NOT NULL,
 					"courseId" integer,
 					"lessonId" integer,
@@ -485,6 +544,7 @@ export class AppInitializerService implements OnApplicationBootstrap {
 					"createdAt" TIMESTAMP NOT NULL DEFAULT now(),
 					"updatedAt" TIMESTAMP NOT NULL DEFAULT now(),
 					CONSTRAINT "FK_att_record_session" FOREIGN KEY ("sessionId") REFERENCES "attendance_sessions" ("id") ON DELETE CASCADE,
+					CONSTRAINT "UQ_att_record_session_student" UNIQUE ("sessionId", "studentId"),
 					CONSTRAINT "FK_att_record_student" FOREIGN KEY ("studentId") REFERENCES "user" ("id") ON DELETE CASCADE
 				);
 			`);
@@ -495,6 +555,7 @@ export class AppInitializerService implements OnApplicationBootstrap {
 					"scope" varchar(20) NOT NULL DEFAULT 'general',
 					"date" varchar(10) NOT NULL,
 					"closingTime" varchar(10),
+					"startTime" varchar(10),
 					"year" integer NOT NULL,
 					"courseId" integer,
 					"lessonId" integer,
@@ -520,9 +581,25 @@ export class AppInitializerService implements OnApplicationBootstrap {
 					"createdAt" datetime NOT NULL DEFAULT (datetime('now')),
 					"updatedAt" datetime NOT NULL DEFAULT (datetime('now')),
 					CONSTRAINT "FK_att_record_session" FOREIGN KEY ("sessionId") REFERENCES "attendance_sessions" ("id") ON DELETE CASCADE,
+					CONSTRAINT "UQ_att_record_session_student" UNIQUE ("sessionId", "studentId"),
 					CONSTRAINT "FK_att_record_student" FOREIGN KEY ("studentId") REFERENCES "user" ("id") ON DELETE CASCADE
 				);
 			`);
+		}
+	}
+
+	private async ensureAttendanceSessionColumns() {
+		const queryRunner = this.dataSource.createQueryRunner();
+		await queryRunner.connect();
+		try {
+			const table = await queryRunner.getTable('attendance_sessions');
+			if (!table || table.findColumnByName('startTime')) return;
+			await queryRunner.query(
+				`ALTER TABLE "attendance_sessions" ADD COLUMN "startTime" varchar(10)`,
+			);
+			this.logger.log('Columna attendance_sessions.startTime agregada.');
+		} finally {
+			await queryRunner.release();
 		}
 	}
 

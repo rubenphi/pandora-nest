@@ -1,21 +1,30 @@
 import {
+	BadRequestException,
+	Body,
 	Controller,
+	Delete,
 	Get,
 	Param,
-	Post,
-	Query,
-	Body,
 	Patch,
-	Delete,
+	Post,
+	Put,
+	Query,
+	UploadedFile,
+	UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 
 import { Institute } from './institute.entity';
 import { Lesson } from '../lessons/lesson.entity';
 import { InstitutesService } from './institutes.service';
+import { InstituteBrandingService } from './institute-branding.service';
+import { BrandingAssetType, BrandingConfig } from './branding.interface';
 import {
 	CreateInstituteDto,
 	UpdateInstituteDto,
 	QueryInstituteDto,
+	UpdateBrandingDto,
 } from './dto';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth, User } from 'src/common/decorators';
@@ -28,7 +37,10 @@ import { QueryUsersOfCourseDto } from '../courses/dto/query-user.dto';
 @ApiTags('Institutes Routes')
 @Controller('institutes')
 export class InstitutesController {
-	constructor(private readonly instituteService: InstitutesService) {}
+	constructor(
+		private readonly instituteService: InstitutesService,
+		private readonly brandingService: InstituteBrandingService,
+	) {}
 
 	@Auth()
 	@Get()
@@ -126,5 +138,84 @@ export class InstitutesController {
 		@User() user: UserEntity,
 	): Promise<Group[]> {
 		return this.instituteService.getGroupsByInstitute(id, user);
+	}
+
+	@Roles(Role.Admin, Role.Director, Role.Coordinator)
+	@Auth()
+	@Get(':id/branding')
+	@ApiOperation({ summary: 'Get institutional branding (local assets only)' })
+	getBranding(
+		@Param('id') id: number,
+		@User() user: UserEntity,
+	): Promise<{ config: BrandingConfig; assets: Record<string, string | null> }> {
+		return this.brandingService.getBranding(id, user);
+	}
+
+	@Roles(Role.Admin, Role.Director)
+	@Auth()
+	@Put(':id/branding')
+	@ApiOperation({ summary: 'Update institutional branding' })
+	updateBranding(
+		@Param('id') id: number,
+		@Body() dto: UpdateBrandingDto,
+		@User() user: UserEntity,
+	): Promise<{ config: BrandingConfig; assets: Record<string, string | null> }> {
+		return this.brandingService.updateBranding(id, dto, user);
+	}
+
+	@Roles(Role.Admin, Role.Director)
+	@Auth()
+	@UseInterceptors(
+		FileInterceptor('file', {
+			storage: memoryStorage(),
+			limits: { fileSize: 2 * 1024 * 1024 },
+			fileFilter: (_req, file, cb) => {
+				if (!['image/png', 'image/jpeg'].includes(file.mimetype)) {
+					cb(new BadRequestException('Only PNG or JPEG images are allowed'), false);
+					return;
+				}
+				cb(null, true);
+			},
+		}),
+	)
+	@Post(':id/branding/assets/:tipo')
+	@ApiOperation({ summary: 'Upload a local branding image (max 2 MB)' })
+	uploadBrandingAsset(
+		@Param('id') id: number,
+		@Param('tipo') tipo: string,
+		@UploadedFile() file: Express.Multer.File,
+		@User() user: UserEntity,
+	): Promise<{ config: BrandingConfig; assets: Record<string, string | null> }> {
+		const permitidos: BrandingAssetType[] = [
+			'logo',
+			'watermark',
+			'signatureRector',
+			'signatureDirector',
+		];
+		if (!permitidos.includes(tipo as BrandingAssetType)) {
+			throw new BadRequestException('Unknown branding asset type');
+		}
+		return this.brandingService.uploadAsset(id, tipo as BrandingAssetType, file, user);
+	}
+
+	@Roles(Role.Admin, Role.Director)
+	@Auth()
+	@Delete(':id/branding/assets/:tipo')
+	@ApiOperation({ summary: 'Remove a local branding image' })
+	deleteBrandingAsset(
+		@Param('id') id: number,
+		@Param('tipo') tipo: string,
+		@User() user: UserEntity,
+	): Promise<{ config: BrandingConfig; assets: Record<string, string | null> }> {
+		const permitidos: BrandingAssetType[] = [
+			'logo',
+			'watermark',
+			'signatureRector',
+			'signatureDirector',
+		];
+		if (!permitidos.includes(tipo as BrandingAssetType)) {
+			throw new BadRequestException('Unknown branding asset type');
+		}
+		return this.brandingService.deleteAsset(id, tipo as BrandingAssetType, user);
 	}
 }

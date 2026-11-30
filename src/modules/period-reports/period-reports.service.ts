@@ -11,7 +11,6 @@ import { In, Repository } from 'typeorm';
 import { existsSync, mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { jsPDF } from 'jspdf';
-import QRCode from 'qrcode';
 import { getUploadsDir } from '../../common/utils/paths.util';
 import { Role } from '../auth/roles.decorator';
 import { User } from '../users/user.entity';
@@ -21,6 +20,7 @@ import { Institute } from '../institutes/institute.entity';
 import { Area } from '../areas/area.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
 import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
+import { CourseAreaWeeklyHours } from '../courses/course-area-weekly-hours.entity';
 import { GradesService } from '../grades/grades.service';
 import { InvitationsService } from '../invitations/invitations.service';
 import { InvitationScope } from '../invitations/invitation-scopes';
@@ -41,8 +41,33 @@ import { SubmitPeriodReportSheetDto } from './dto/submit-period-report-sheet.dto
 import { GeneratePeriodReportsDto } from './dto/generate-period-reports.dto';
 import { UnlockPeriodReportsDto } from './dto/unlock-period-reports.dto';
 import { UpdateSheetStudentDto } from './dto/update-sheet-student.dto';
+import { AttendanceService } from '../attendance/attendance.service';
+import {
+  InstituteBrandingService,
+  BrandingResponse,
+} from '../institutes/institute-branding.service';
 
 const STAFF_ROLES = [Role.Admin, Role.Director, Role.Coordinator];
+
+function hexToRgb(hex?: string | null): [number, number, number] | null {
+  if (!hex || !/^#[0-9A-Fa-f]{6}$/.test(hex)) return null;
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+}
+
+function luminanciaHex(hex?: string | null): number | null {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return null;
+  const lineal = rgb.map((valor) => {
+    const canal = valor / 255;
+    return canal <= 0.03928 ? canal / 12.92 : ((canal + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * lineal[0] + 0.7152 * lineal[1] + 0.0722 * lineal[2];
+}
+
+function rgbTextoContraste(fondo?: string | null): [number, number, number] {
+  const luminancia = luminanciaHex(fondo);
+  return luminancia !== null && luminancia > 0.35 ? [12, 9, 42] : [255, 255, 255];
+}
 
 @Injectable()
 export class PeriodReportsService {
@@ -69,11 +94,17 @@ export class PeriodReportsService {
 		private readonly userToCourseRepo: Repository<UserToCourse>,
 		@InjectRepository(CourseAreaTeacher)
 		private readonly courseAreaTeacherRepo: Repository<CourseAreaTeacher>,
+		@InjectRepository(CourseAreaWeeklyHours)
+		private readonly courseAreaWeeklyHoursRepo: Repository<CourseAreaWeeklyHours>,
 		@InjectRepository(Area)
 		private readonly areaRepo: Repository<Area>,
 		@Inject(forwardRef(() => GradesService))
 		private readonly gradesService: GradesService,
 		private readonly invitationsService: InvitationsService,
+		@Inject(forwardRef(() => AttendanceService))
+		private readonly attendanceService: AttendanceService,
+		@Inject(forwardRef(() => InstituteBrandingService))
+		private readonly brandingService: InstituteBrandingService,
 	) {}
 
 	private isStaff(user: User) {
@@ -285,8 +316,20 @@ export class PeriodReportsService {
 			.map((a) => ({ id: a.area.id, name: a.area.name, teacherId: a.teacher?.id ?? null, teacherName: a.teacher ? `${a.teacher.name || ''} ${a.teacher.lastName || ''}`.trim() : null }));
 	}
 
+	private async getWeeklyHoursByArea(courseId: number, year: number): Promise<Map<number, number>> {
+		const rows = await this.courseAreaWeeklyHoursRepo.find({
+			where: { course: { id: courseId }, year },
+			relations: ['area'],
+		});
+		const map = new Map<number, number>();
+		for (const row of rows) {
+			if (row.area?.id) map.set(row.area.id, Number(row.weeklyHours));
+		}
+		return map;
+	}
+
 	private async computeAverages(courseId: number, periodId: number, year: number, areaId?: number) {
-		const averages = await this.gradesService.getStudentAverages(courseId, periodId, year);
+		const averages = await this.gradesService.getStudentAverages(courseId, periodId, year, areaId);
 		const map = new Map<number, number>();
 		for (const a of averages) map.set(a.studentId, Number(a.average));
 		return map;
@@ -311,28 +354,33 @@ export class PeriodReportsService {
 			where: { course: { id: courseId }, period: { id: periodId }, year },
 			relations: ['student', 'generatedBy'],
 		});
-		let hasOfficial = reports.some((r) => r.status === PeriodOfficialReportStatus.Generated);
+		const hasOfficial = reports.some((r) => r.status === PeriodOfficialReportStatus.Generated);
 		const now = Date.now();
 		const deadlinePassed = deadline ? new Date(deadline.deadlineAt).getTime() < now : false;
 		const missingSubjectSnapshots = await this.getMissingSubjectSnapshots(courseId, periodId, year);
-		if (deadlinePassed && !hasOfficial && missingSubjectSnapshots.length === 0) {
-			await this.generateReports({ courseId, periodId, year } as any, user, true);
-			reports = await this.reportRepo.find({
-				where: { course: { id: courseId }, period: { id: periodId }, year },
-				relations: ['student', 'generatedBy'],
-			});
-			hasOfficial = reports.some((r) => r.status === PeriodOfficialReportStatus.Generated);
-		}
+		const pendingOfficialGeneration =
+			deadlinePassed && !hasOfficial && missingSubjectSnapshots.length === 0;
 		const unlock = await this.getActiveUnlock(user, course.institute.id, courseId, periodId, year);
-		const currentAverages = await this.computeAverages(courseId, periodId, year, areaId);
+		const attendanceSummary = await this.attendanceService.getPeriodSummary(
+			courseId,
+			periodId,
+			year,
+			user,
+		);
+		// Compara el snapshot contra la nota final registrada como fuente al enviarlo.
+		// El AVG crudo de grades no aplica la jerarquía refuerzo/nivelación, así que
+		// no debe usarse para marcar diferencias aquí. La vista /notas hace además
+		// su propia comparación en vivo contra la nota final mostrada al docente.
 		const discrepancies = (sheet?.students || []).map((s) => {
-			const current = currentAverages.get(s.student.id) ?? null;
-			const reported = s.reportedAverage;
-			const mismatch = reported != null && current != null ? Math.abs(Number(reported) - Number(current)) > 0.01 : reported != current;
+			const source = s.sourceAverage ?? null;
+			const reported = s.reportedAverage ?? null;
+			const mismatch = source != null && reported != null
+				? Math.abs(Number(reported) - Number(source)) > 0.01
+				: false;
 			return {
 				studentId: s.student.id,
 				reportedAverage: reported,
-				currentAverage: current,
+				currentAverage: source,
 				mismatch,
 				editedByCoordinator: s.editedByCoordinator,
 			};
@@ -346,6 +394,7 @@ export class PeriodReportsService {
 			deadline: deadline?.deadlineAt ?? null,
 			deadlinePassed,
 			hasOfficial,
+			pendingOfficialGeneration,
 			canManageOfficial: this.canManageOfficial(user),
 			isStaff: this.isStaff(user),
 			missingSubjectSnapshots,
@@ -373,6 +422,14 @@ export class PeriodReportsService {
 				status: sh.status,
 				submittedAt: sh.submittedAt,
 				submittedBy: sh.submittedBy ? { id: sh.submittedBy.id, name: sh.submittedBy.name } : null,
+				students: (sh.students || []).map((st) => ({
+					studentId: st.student?.id,
+					studentName: st.student
+						? `${st.student.name || ''} ${st.student.lastName || ''}`.trim()
+						: `Estudiante ${st.student?.id}`,
+					reportedAverage: st.reportedAverage,
+					editedByCoordinator: st.editedByCoordinator,
+				})),
 			})),
 			reports: reports.map((r) => ({
 				id: r.id,
@@ -383,6 +440,10 @@ export class PeriodReportsService {
 				fileName: r.fileName,
 			})),
 			discrepancies,
+			attendance: {
+				hasLessonSessions: attendanceSummary.hasLessonSessions,
+				students: attendanceSummary.students,
+			},
 		};
 	}
 
@@ -393,20 +454,20 @@ export class PeriodReportsService {
 		if (!area) throw new NotFoundException('Area not found');
 		const status = await this.getStatus(dto.courseId, dto.periodId, dto.year, user, dto.areaId);
 		const isStaff = this.isStaff(user);
-		const unlock = status.unlock;
 		const hasAuth = !!dto.authCode;
-		if (status.deadlinePassed && !isStaff && !unlock && !hasAuth) {
+		let desbloqueado = !!status.unlock;
+		if (!desbloqueado && hasAuth && (status.hasOfficial || status.deadlinePassed)) {
+			await this.unlock(
+				{ courseId: dto.courseId, periodId: dto.periodId, year: dto.year, code: dto.authCode },
+				user,
+			);
+			desbloqueado = true;
+		}
+		if (status.deadlinePassed && !isStaff && !desbloqueado) {
 			throw new BadRequestException('La fecha límite ya venció para enviar la planilla de promedios');
 		}
-		if (status.hasOfficial && !isStaff && !unlock) {
-			if (hasAuth) {
-				await this.unlock({ courseId: dto.courseId, periodId: dto.periodId, year: dto.year, code: dto.authCode }, user);
-			} else {
-				throw new BadRequestException('El informe oficial ya fue generado. Se requiere autorización para reenviar.');
-			}
-		}
-		if (hasAuth && !unlock) {
-			await this.unlock({ courseId: dto.courseId, periodId: dto.periodId, year: dto.year, code: dto.authCode }, user).catch(() => undefined);
+		if (status.hasOfficial && !isStaff && !desbloqueado) {
+			throw new BadRequestException('El informe oficial ya fue generado. Se requiere autorización para reenviar.');
 		}
 
 		let sheet = await this.sheetRepo.findOne({
@@ -435,8 +496,16 @@ export class PeriodReportsService {
 		const rows: PeriodReportSheetStudent[] = [];
 		for (const student of students) {
 			const incoming = byId.get(student.id);
-			const sourceAverage = currentAverages.has(student.id) ? currentAverages.get(student.id) : null;
-			const reportedAverage = incoming?.reportedAverage !== undefined ? incoming.reportedAverage : sourceAverage;
+			const hasIncoming = incoming?.reportedAverage !== undefined;
+			// La fuente es la nota final enviada desde /notas (ya con refuerzo/nivelación
+			// aplicados). El AVG crudo solo se usa como fallback cuando el docente
+			// no envió valor para ese estudiante.
+			const sourceAverage = hasIncoming
+				? incoming.reportedAverage
+				: currentAverages.has(student.id)
+					? currentAverages.get(student.id)
+					: null;
+			const reportedAverage = hasIncoming ? incoming.reportedAverage : sourceAverage;
 			rows.push(
 				this.sheetStudentRepo.create({
 					sheet,
@@ -456,7 +525,20 @@ export class PeriodReportsService {
 			detail: `area:${dto.areaId};students:${rows.length}`,
 		});
 
-		// El snapshot por asignatura no regenera el boletín oficial completo por sí solo.
+		// Si el informe oficial ya existe, una corrección autorizada debe regenerar el PDF vigente.
+		if (status.hasOfficial) {
+			await this.generateReports(
+				{
+					courseId: dto.courseId,
+					periodId: dto.periodId,
+					year: dto.year,
+					allowMissingSnapshots: true,
+					regenerate: true,
+					reason: 'SHEET_RESENT',
+				} as any,
+				user,
+			);
+		}
 		return this.getStatus(dto.courseId, dto.periodId, dto.year, user);
 	}
 
@@ -484,6 +566,27 @@ export class PeriodReportsService {
 			targetId: `sheet:${sheet.id}`,
 			detail: String(row.reportedAverage),
 		});
+		const official = await this.reportRepo.findOne({
+			where: {
+				course: { id: sheet.course.id },
+				period: { id: sheet.period.id },
+				year: sheet.year,
+				status: PeriodOfficialReportStatus.Generated,
+			},
+		});
+		if (official) {
+			await this.generateReports(
+				{
+					courseId: sheet.course.id,
+					periodId: sheet.period.id,
+					year: sheet.year,
+					allowMissingSnapshots: true,
+					regenerate: true,
+					reason: 'SNAPSHOT_EDITED',
+				} as any,
+				user,
+			);
+		}
 		return row;
 	}
 
@@ -499,6 +602,137 @@ export class PeriodReportsService {
 		return 'SUPERIOR';
 	}
 
+	private dibujarFirma(
+		doc: jsPDF,
+		rol: 'rector' | 'director',
+		x: number,
+		fy: number,
+		branding?: BrandingResponse,
+		aplica = true,
+	) {
+		if (!aplica || !branding) return;
+		const firma = branding.config.signatures?.[rol];
+		const imagen = rol === 'rector' ? branding.assets.signatureRector : branding.assets.signatureDirector;
+		if (imagen) {
+			try {
+				const formato = imagen.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+				doc.addImage(imagen, formato, x - 20, fy - 1, 40, 11);
+				return;
+			} catch {}
+		}
+		if (firma) {
+			doc.setFont('helvetica', 'italic'); doc.setFontSize(7.2);
+			doc.text(this.safeText(firma), x, fy + 8.5, { align: 'center', maxWidth: 50 });
+			doc.setFont('helvetica', 'normal');
+		}
+	}
+
+	private dimensionesImagenMarcaDeAgua(
+		doc: jsPDF,
+		data: string,
+		altoPagina: number,
+		escala: number,
+		rotacion: number,
+	) {
+		let propiedades: any = null;
+		try {
+			propiedades = (doc as any).getImageProperties?.(data);
+		} catch {}
+		const anchoPx = Number(propiedades?.width);
+		const altoPx = Number(propiedades?.height);
+		const proporcion =
+			Number.isFinite(anchoPx) && Number.isFinite(altoPx) && anchoPx > 0 && altoPx > 0
+				? anchoPx / altoPx
+				: 1;
+		const rad = (rotacion * Math.PI) / 180;
+		// La escala indica el alto visual que debe ocupar en la página: 1 = todo
+		// el alto. Con rotación, el alto visual es la caja rotada de la imagen.
+		const factorAltura = Math.abs(Math.sin(rad)) * proporcion + Math.abs(Math.cos(rad)) || 1;
+		const altoImagen = (altoPagina * escala) / factorAltura;
+		return { anchoImagen: altoImagen * proporcion, altoImagen };
+	}
+
+	private posicionImagenMarcaDeAgua(
+		anchoImagen: number,
+		altoImagen: number,
+		rotacion: number,
+		anchoPagina: number,
+		altoPagina: number,
+	) {
+		const rad = (rotacion * Math.PI) / 180;
+		const c = Math.cos(rad);
+		const s = Math.sin(rad);
+		const bboxAncho = Math.abs(c) * anchoImagen + Math.abs(s) * altoImagen;
+		const bboxAlto = Math.abs(s) * anchoImagen + Math.abs(c) * altoImagen;
+		const limitar = (valor: number, min: number, max: number) =>
+			max < min ? (min + max) / 2 : Math.max(min, Math.min(max, valor));
+		const centroX = limitar(anchoPagina / 2, bboxAncho / 2, anchoPagina - bboxAncho / 2);
+		const centroY = limitar(altoPagina / 2, bboxAlto / 2, altoPagina - bboxAlto / 2);
+		// jsPDF rota alrededor de la esquina inferior izquierda: compensamos para
+		// que el centro visual quede en el centro de la página.
+		return {
+			x: centroX - (c * anchoImagen - s * altoImagen) / 2,
+			y: centroY - altoImagen + (s * anchoImagen + c * altoImagen) / 2,
+		};
+	}
+
+	private aplicarMarcaDeAgua(doc: jsPDF, branding?: BrandingResponse) {
+		const marca = branding?.config?.watermark;
+		if (!branding || !marca || marca.mode === 'none') return;
+		if (branding.config.applyTo?.officialReports === false) return;
+
+		const opacidad = Math.min(0.2, Math.max(0.05, Number(marca.opacity ?? 0.12)));
+		const rotacion = Number(marca.rotation ?? -35);
+		const escala = Math.min(1, Math.max(0.5, Number(marca.scale ?? 0.8)));
+		const ancho = doc.internal.pageSize.getWidth();
+		const alto = doc.internal.pageSize.getHeight();
+		const datosImagen = marca.mode === 'image' ? branding.assets.watermark : null;
+		const formatoImagen = datosImagen?.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+		const dimensiones = datosImagen
+			? this.dimensionesImagenMarcaDeAgua(doc, datosImagen, alto, escala, rotacion)
+			: null;
+		const posicion = dimensiones
+			? this.posicionImagenMarcaDeAgua(
+					dimensiones.anchoImagen,
+					dimensiones.altoImagen,
+					rotacion,
+					ancho,
+					alto,
+			  )
+			: null;
+		const GState = (doc as any).GState;
+		const estado = GState ? new GState({ opacity: opacidad }) : null;
+		const totalPaginas = doc.getNumberOfPages();
+
+		for (let pagina = 1; pagina <= totalPaginas; pagina++) {
+			doc.setPage(pagina);
+			if (estado) doc.setGState(estado);
+			if (marca.mode === 'text' && marca.text) {
+				doc.setFont('helvetica', 'bold');
+				doc.setFontSize(Math.max(24, Math.round(52 * escala)));
+				doc.setTextColor(130, 130, 130);
+				doc.text(this.safeText(marca.text!).toUpperCase(), ancho / 2, alto / 2, {
+					align: 'center',
+					angle: rotacion,
+				});
+			} else if (datosImagen && dimensiones && posicion) {
+				doc.addImage(
+					datosImagen,
+					formatoImagen,
+					posicion.x,
+					posicion.y,
+					dimensiones.anchoImagen,
+					dimensiones.altoImagen,
+					undefined,
+					'FAST',
+					rotacion,
+				);
+			}
+			if (estado) doc.setGState(new GState({ opacity: 1 }));
+		}
+		doc.setTextColor(0);
+	}
+
 	private async buildPdf(report: {
 		instituteName: string;
 		courseName: string;
@@ -508,11 +742,13 @@ export class PeriodReportsService {
 		studentDocument?: string | null;
 		studentCode?: string | null;
 		sede?: string | null;
-		areas: Array<{ areaName: string; average: number | null; teacherName?: string | null; fromSnapshot: boolean; autoCreated?: boolean }>;
+		areas: Array<{ areaId?: number; areaName: string; average: number | null; teacherName?: string | null; weeklyHours?: number | null; fall?: number | null; fromSnapshot: boolean; autoCreated?: boolean }>;
 		generalAverage: number | null;
+		lateCount: number | null;
 		generatedAt: Date;
 		place?: number | null;
 		totalStudents?: number | null;
+		branding?: BrandingResponse;
 	}) {
 		const doc = new jsPDF({ unit: 'mm', format: 'letter', orientation: 'portrait' });
 		const pageW = doc.internal.pageSize.getWidth();
@@ -521,32 +757,43 @@ export class PeriodReportsService {
 		const contentW = pageW - m * 2;
 		let y = m;
 
-		// Header
+		// Header (plan 25: identidad institucional local; sin QR familiar)
+		const aplicaBranding = report.branding?.config?.applyTo?.officialReports !== false;
+		const colorFondo = aplicaBranding ? hexToRgb(report.branding?.config?.primaryColor) : null;
+		const colorTexto = rgbTextoContraste(report.branding?.config?.primaryColor);
 		doc.setDrawColor(119); doc.setLineWidth(0.2);
-		doc.rect(m, y, contentW, 26);
+		if (colorFondo) {
+			doc.setFillColor(colorFondo[0], colorFondo[1], colorFondo[2]);
+			doc.rect(m, y, contentW, 26, 'F');
+		} else {
+			doc.rect(m, y, contentW, 26);
+		}
 		doc.line(m + contentW * 0.15, y, m + contentW * 0.15, y + 26);
 		doc.line(m + contentW * 0.80, y, m + contentW * 0.80, y + 26);
 
+		const logo = aplicaBranding ? report.branding?.assets.logo : null;
+		if (logo) {
+			try {
+				doc.addImage(logo, logo.startsWith('data:image/png') ? 'PNG' : 'JPEG', m + 3, y + 4, 18, 18);
+			} catch {}
+		}
+		if (colorFondo) doc.setTextColor(colorTexto[0], colorTexto[1], colorTexto[2]);
 		const centerX = m + contentW * 0.475;
 		doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
 		doc.text(this.safeText(report.instituteName || 'INSTITUCIÓN EDUCATIVA').toUpperCase(), centerX, y + 5.5, { align: 'center', maxWidth: contentW * 0.62 });
 		doc.setFontSize(8.5); doc.setFont('helvetica', 'normal');
-		doc.text('', centerX, y + 9.5, { align: 'center' }); // municipio/depto si existe en modelo
+		const municipio = aplicaBranding ? report.branding?.config?.municipality : null;
+		doc.text(this.safeText(municipio || ''), centerX, y + 9.5, { align: 'center' });
 		doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5);
 		doc.text('INFORME VALORATIVO', centerX, y + 15, { align: 'center' });
 		doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
 		doc.text(this.safeText(report.generatedAt.toISOString().slice(0, 10)), centerX, y + 20, { align: 'center' });
 
-		const qrX = m + contentW * 0.80;
+		const headerRightX = m + contentW * 0.90;
 		doc.setFont('helvetica', 'bold'); doc.setFontSize(7.2);
-		doc.text(this.safeText(report.periodName || 'Informe'), qrX + contentW * 0.1, y + 4, { align: 'center', maxWidth: contentW * 0.18 });
-		doc.setDrawColor(119); doc.rect(qrX + 3, y + 5, contentW * 0.2 - 6, 16);
-		try {
-			const qrData = await QRCode.toDataURL(`pandora:report|${report.year}|${this.safeText(report.courseName)}|${this.safeText(report.periodName)}|${this.safeText(report.studentName)}`, { margin: 0, width: 100 });
-			doc.addImage(qrData, 'PNG', qrX + 6.5, y + 6.2, 13, 13);
-		} catch {}
-		doc.setFont('helvetica', 'normal'); doc.setFontSize(5.5);
-		doc.text('Scanee el Código para Más Información', qrX + contentW * 0.1, y + 24.5, { align: 'center', maxWidth: contentW * 0.18 });
+		doc.text(this.safeText(report.periodName || 'Informe'), headerRightX, y + 6, { align: 'center', maxWidth: contentW * 0.18 });
+		doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5);
+		doc.text(String(report.year), headerRightX, y + 11, { align: 'center', maxWidth: contentW * 0.18 });
 
 		y += 28;
 		// Student info
@@ -607,7 +854,12 @@ export class PeriodReportsService {
 			doc.setFont('helvetica', 'bold'); doc.setFontSize(7.8); doc.setTextColor(0);
 			doc.text(this.safeText(area.areaName), m + 2, y + 3.8, { maxWidth: cols[0].w - 3 });
 			doc.setFont('helvetica', 'normal');
-			const values = ['', '', avg == null ? '' : Number(avg).toFixed(1), perf];
+			const values = [
+				area.fall == null ? '' : String(area.fall),
+				area.weeklyHours == null ? '' : String(area.weeklyHours),
+				avg == null ? '' : Number(avg).toFixed(1),
+				perf,
+			];
 			for (let i = 1; i < cols.length; i++) {
 				const cx = m + cols.slice(0, i).reduce((s, cc) => s + cc.w, 0);
 				const col = cols[i];
@@ -635,8 +887,14 @@ export class PeriodReportsService {
 		doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(0);
 		const place = report.place ? String(report.place) : '-';
 		const prom = report.generalAverage == null ? '-' : Number(report.generalAverage).toFixed(2);
-		doc.text(`PUESTO DEL ALUMNO: ${place}  -  PROMEDIO DEL ALUMNO: ${prom}  -  LLEGADAS TARDE: 0`, pageW / 2, y + 4.7, { align: 'center' });
+		const late = report.lateCount == null ? '-' : String(report.lateCount);
+		doc.text(`PUESTO DEL ALUMNO: ${place}  -  PROMEDIO DEL ALUMNO: ${prom}  -  LLEGADAS TARDE: ${late}`, pageW / 2, y + 4.7, { align: 'center' });
 		y += 10;
+		if (report.lateCount == null) {
+			doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(120);
+			doc.text('Sin sesiones de clase registradas en el periodo para este curso.', pageW / 2, y - 3.2, { align: 'center' });
+			doc.setTextColor(0);
+		}
 
 		// Observations
 		ensureSpace(20);
@@ -646,7 +904,15 @@ export class PeriodReportsService {
 		doc.setDrawColor(119); doc.rect(m, y, contentW, 12);
 		y += 14;
 		doc.setFont('helvetica', 'normal'); doc.setFontSize(6.8); doc.setTextColor(51);
-		doc.text('', m + contentW, y, { align: 'right' }); // website/clave solo si existe en modelo
+		const pieTexto = [
+			aplicaBranding ? report.branding?.config?.website : null,
+			aplicaBranding && report.branding?.config?.accessKey
+				? `Clave: ${report.branding.config.accessKey}`
+				: null,
+		]
+			.filter(Boolean)
+			.join(' · ');
+		doc.text(this.safeText(pieTexto), m + contentW, y, { align: 'right' });
 		doc.setTextColor(0);
 
 		// Footer
@@ -660,14 +926,16 @@ export class PeriodReportsService {
 		doc.text('SUPERIOR: (4.6 a 5.0)', m, fy + 14);
 
 		doc.line(pageW / 2 - 22, fy + 11, pageW / 2 + 22, fy + 11);
+		this.dibujarFirma(doc, 'rector', pageW / 2, fy, report.branding, aplicaBranding);
 		doc.text('Firma Rectoría', pageW / 2, fy + 14.5, { align: 'center' });
 
 		doc.line(pageW - m - 50, fy + 11, pageW - m, fy + 11);
+		this.dibujarFirma(doc, 'director', pageW - m - 25, fy, report.branding, aplicaBranding);
 		doc.setFont('helvetica', 'bold'); doc.setFontSize(7.2);
-		doc.text('', pageW - m - 25, fy + 8.5, { align: 'center', maxWidth: 50 }); // director si existe
 		doc.setFont('helvetica', 'normal'); doc.setFontSize(6.8);
 		doc.text('Director de Grado', pageW - m - 25, fy + 14.5, { align: 'center' });
 
+		this.aplicarMarcaDeAgua(doc, report.branding);
 		return Buffer.from(doc.output('arraybuffer'));
 	}
 
@@ -686,6 +954,7 @@ export class PeriodReportsService {
 		if (!internal && !this.canManageOfficial(user)) throw new ForbiddenException('No autorizado para generar informes oficiales');
 
 		const areas = await this.getCourseAreas(dto.courseId, dto.year);
+		const weeklyHoursByArea = await this.getWeeklyHoursByArea(dto.courseId, dto.year);
 		const sheets = await this.sheetRepo.find({
 			where: { course: { id: dto.courseId }, period: { id: dto.periodId }, year: dto.year },
 			relations: ['area', 'students', 'students.student'],
@@ -756,7 +1025,7 @@ export class PeriodReportsService {
 			const map = new Map<number, number | null>();
 			const sheet = sheetByArea.get(area.id);
 			const current = await this.computeAverages(dto.courseId, dto.periodId, dto.year, area.id);
-			for (const st of students) {
+			for (const st of allStudents) {
 				const row = sheet?.students?.find((r) => r.student?.id === st.id);
 				const reported = row?.reportedAverage;
 				const val = reported != null ? Number(reported) : (current.has(st.id) ? current.get(st.id) : null);
@@ -765,18 +1034,51 @@ export class PeriodReportsService {
 			areaAverages.set(area.id, map);
 		}
 
+		const generalAverageByStudent = new Map<number, number | null>();
+		for (const st of allStudents) {
+			const vals = areas
+				.map((a) => areaAverages.get(a.id)?.get(st.id) ?? null)
+				.filter((v): v is number => v != null && Number.isFinite(Number(v)));
+			generalAverageByStudent.set(
+				st.id,
+				vals.length ? vals.reduce((sum, v) => sum + Number(v), 0) / vals.length : null,
+			);
+		}
+		const rankedStudents = allStudents
+			.filter((st) => generalAverageByStudent.get(st.id) != null)
+			.sort((a, b) => Number(generalAverageByStudent.get(b.id)) - Number(generalAverageByStudent.get(a.id)));
+		const placeByStudent = new Map(rankedStudents.map((st, index) => [st.id, index + 1]));
+
+		// La asistencia real por clase es la fuente base de Fall y LLEGADAS TARDE.
+		// Si no hay sesiones de clase se dejan los campos vacíos: no se inventan datos.
+		const attendanceSummary = await this.attendanceService.getPeriodSummary(
+			dto.courseId,
+			dto.periodId,
+			dto.year,
+			user,
+		);
+		const attendanceByStudent = new Map(
+			attendanceSummary.students.map((s) => [s.studentId, s]),
+		);
+
 		const baseDir = getUploadsDir();
+		const branding = await this.brandingService.resolveForRendering(course.institute?.id);
 		const generated: any[] = [];
 		for (const student of students) {
+			const studentAttendance = attendanceByStudent.get(student.id);
 			const areaRows = areas.map((area) => ({
+				areaId: area.id,
 				areaName: area.name,
 				average: areaAverages.get(area.id)?.get(student.id) ?? null,
 				teacherName: area.teacherName,
+				weeklyHours: weeklyHoursByArea.get(area.id) ?? null,
+				fall: attendanceSummary.hasLessonSessions
+					? (studentAttendance?.fallByArea[area.id] ?? 0)
+					: null,
 				fromSnapshot: sheetByArea.has(area.id),
 				autoCreated: autoCreatedSubjectSnapshots.some((a) => a.areaId === area.id),
 			}));
-			const vals = areaRows.map((r) => r.average).filter((v): v is number => v != null && Number.isFinite(Number(v)));
-			const generalAverage = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+			const generalAverage = generalAverageByStudent.get(student.id) ?? null;
 
 			const periodEntity = period;
 			const { relDir, fileName, relPath } = this.getReportFilePath(course, periodEntity, dto.year, student);
@@ -791,10 +1093,16 @@ export class PeriodReportsService {
 				studentName: `${student.name || ''} ${student.lastName || ''}`.trim() || `Estudiante ${student.id}`,
 				studentDocument: (student as any).document || (student as any).documento || null,
 				studentCode: (student as any).code || null,
-				sede: (course.institute as any)?.sede || null,
+				sede: (course.institute as any)?.sede || branding?.config?.municipality || null,
 				areas: areaRows,
 				generalAverage,
+				lateCount: attendanceSummary.hasLessonSessions
+					? (studentAttendance?.lateCount ?? 0)
+					: null,
 				generatedAt: new Date(),
+				place: placeByStudent.get(student.id) ?? null,
+				totalStudents: allStudents.length,
+				branding,
 			});
 			writeFileSync(absPath, pdf);
 
@@ -822,16 +1130,58 @@ export class PeriodReportsService {
 			await this.sheetRepo.save(sheet);
 		}
 
-		await this.audit(internal ? 'OFFICIAL_AUTO_GENERATED' : 'OFFICIAL_GENERATED', user, {
+		const auditEvent = internal
+			? 'OFFICIAL_AUTO_GENERATED'
+			: dto.regenerate
+				? 'OFFICIAL_REGENERATED'
+				: 'OFFICIAL_GENERATED';
+		await this.audit(auditEvent, user, {
 			instituteId: course.institute.id,
 			courseId: dto.courseId,
 			periodId: dto.periodId,
 			year: dto.year,
 			targetId: `course:${dto.courseId}`,
-			detail: `generated:${generated.length};missing:${missingSubjectSnapshots.length};autoCreated:${autoCreatedSubjectSnapshots.length}`,
+			detail: `generated:${generated.length};missing:${missingSubjectSnapshots.length};autoCreated:${autoCreatedSubjectSnapshots.length};reason:${dto.reason || '-'}`,
 		});
 
 		return { generated: generated.length, reports: generated, missingSubjectSnapshots, autoCreatedSubjectSnapshots };
+	}
+
+	// Cierre explícito e idempotente de periodos vencidos. GET /status solo consulta.
+	async finalizeDueReports(dto: GeneratePeriodReportsDto, user: User) {
+		const deadline = await this.getCurrentDeadline(dto.courseId, dto.periodId, dto.year, user);
+		if (!deadline) {
+			throw new BadRequestException('No hay fecha límite configurada para este periodo');
+		}
+		if (new Date(deadline.deadlineAt).getTime() > Date.now()) {
+			throw new BadRequestException('La fecha límite aún no ha vencido');
+		}
+		const status = await this.getStatus(dto.courseId, dto.periodId, dto.year, user);
+		if (status.hasOfficial) {
+			return {
+				generated: 0,
+				alreadyOfficial: true,
+				reports: [],
+				missingSubjectSnapshots: status.missingSubjectSnapshots,
+				autoCreatedSubjectSnapshots: [],
+			};
+		}
+		if (status.missingSubjectSnapshots?.length) {
+			throw new BadRequestException({
+				message: 'Faltan snapshots de asignaturas para cerrar el periodo',
+				code: 'MISSING_SUBJECT_SNAPSHOTS',
+				missingSubjectSnapshots: status.missingSubjectSnapshots,
+			});
+		}
+		return this.generateReports(
+			{
+				courseId: dto.courseId,
+				periodId: dto.periodId,
+				year: dto.year,
+			},
+			user,
+			true,
+		);
 	}
 
 	async listReports(courseId: number, periodId: number, year: number, user: User) {
@@ -860,22 +1210,46 @@ export class PeriodReportsService {
 		return { abs, fileName: report.fileName };
 	}
 
-	async assertCanEditGrades(context: { instituteId: number; courseId: number; periodId: number; year: number }, user: User) {
-		const reports = await this.reportRepo.count({
+	async hasGeneratedOfficialReport(courseId: number, periodId: number, year: number) {
+		return (await this.reportRepo.count({
 			where: {
-				course: { id: context.courseId },
-				period: { id: context.periodId },
-				year: context.year,
+				course: { id: courseId },
+				period: { id: periodId },
+				year,
 				status: PeriodOfficialReportStatus.Generated,
 			},
-		});
-		if (reports === 0) return;
-		if (this.canManageOfficial(user)) {
-			return;
+		})) > 0;
+	}
+
+	async assertCanEditReportData(context: { instituteId: number; courseId: number; periodId: number; year: number }, user: User) {
+		if (!(await this.hasGeneratedOfficialReport(context.courseId, context.periodId, context.year))) return;
+		if (this.canManageOfficial(user)) return;
+		const unlock = await this.getActiveUnlock(user, context.instituteId, context.courseId, context.periodId, context.year);
+		if (!unlock) {
+			throw new ForbiddenException('Los datos están bloqueados por informe oficial. Solicita autorización.');
 		}
+	}
+
+	async assertCanEditGrades(context: { instituteId: number; courseId: number; periodId: number; year: number }, user: User) {
+		if (!(await this.hasGeneratedOfficialReport(context.courseId, context.periodId, context.year))) return;
+		if (this.canManageOfficial(user)) return;
 		const unlock = await this.getActiveUnlock(user, context.instituteId, context.courseId, context.periodId, context.year);
 		if (!unlock) {
 			throw new ForbiddenException('Las notas están bloqueadas por informe oficial. Solicita autorización.');
 		}
+	}
+
+	async auditAttendanceSession(
+		user: User,
+		data: { instituteId: number; courseId: number; periodId: number; year: number; sessionId: number; detail: string },
+	) {
+		await this.audit('ATTENDANCE_SESSION_SAVED', user, {
+			instituteId: data.instituteId,
+			courseId: data.courseId,
+			periodId: data.periodId,
+			year: data.year,
+			targetId: `attendance-session:${data.sessionId}`,
+			detail: data.detail,
+		});
 	}
 }

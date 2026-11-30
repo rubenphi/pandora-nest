@@ -476,7 +476,27 @@ export class GradesService {
 		return this.gradeRepository.save(gradeToUpdate);
 	}
 
-	async remove(id: number): Promise<void> {
+	async remove(id: number, user?: User): Promise<void> {
+		const existing = await this.gradeRepository.findOne({
+			where: { id },
+			relations: ['period', 'institute'],
+		});
+		if (!existing) throw new NotFoundException('Grade not found');
+
+		if (user) {
+			const gradableItem = await this.findGradableItem(
+				existing.gradableId,
+				existing.gradableType,
+				['lesson', 'lesson.course'],
+			);
+			await this.assertGradeEditAllowed(
+				gradableItem,
+				existing.period?.id,
+				existing.institute?.id,
+				user,
+			);
+		}
+
 		await this.gradeRepository.delete(id);
 	}
 
@@ -505,17 +525,21 @@ export class GradesService {
 		courseId: number,
 		periodId: number,
 		year: number,
+		areaId?: number,
 	): Promise<{ studentId: number; average: number }[]> {
+		const lessonWhere: any = { course: { id: courseId }, year };
+		if (areaId) lessonWhere.area = { id: areaId };
+
 		const quizIds = (
 			await this.quizRepository.find({
-				where: { lesson: { course: { id: courseId }, year } },
+				where: { lesson: lessonWhere },
 				select: { id: true },
 			})
 		).map((q) => q.id);
 
 		const activityIds = (
 			await this.activityRepository.find({
-				where: { lesson: { course: { id: courseId }, year } },
+				where: { lesson: lessonWhere },
 				select: { id: true },
 			})
 		).map((a) => a.id);

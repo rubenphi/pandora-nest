@@ -35,6 +35,26 @@ export class AttendanceController {
 
 	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
 	@Auth()
+	@Get('summary')
+	@ApiOperation({
+		summary: 'Resumen de asistencia por clase para informes por periodo',
+	})
+	getPeriodSummary(
+		@Query('courseId') courseId: number,
+		@Query('periodId') periodId: number,
+		@Query('year') year: number,
+		@User() user: UserEntity,
+	) {
+		return this.attendanceService.getPeriodSummary(
+			Number(courseId),
+			Number(periodId),
+			Number(year),
+			user,
+		);
+	}
+
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
+	@Auth()
 	@Get('sessions/:id')
 	@ApiOperation({ summary: 'Obtener una sesión de asistencia por ID' })
 	findOne(@Param('id', ParseIntPipe) id: number) {

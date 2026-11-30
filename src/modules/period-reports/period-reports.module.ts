@@ -1,4 +1,4 @@
-import { Module, forwardRef } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { PeriodReportsController } from './period-reports.controller';
 import { PeriodReportsService } from './period-reports.service';
@@ -13,12 +13,17 @@ import { Period } from '../periods/period.entity';
 import { Institute } from '../institutes/institute.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
 import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
+import { CourseAreaWeeklyHours } from '../courses/course-area-weekly-hours.entity';
 import { Area } from '../areas/area.entity';
 import { GradesModule } from '../grades/grades.module';
 import { InvitationsModule } from '../invitations/invitations.module';
+import { AttendanceModule } from '../attendance/attendance.module';
+import { InstitutesModule } from '../institutes/institutes.module';
 
 @Module({
 	imports: [
+		forwardRef(() => AttendanceModule),
+		forwardRef(() => InstitutesModule),
 		TypeOrmModule.forFeature([
 			PeriodDeadline,
 			PeriodReportSheet,
@@ -31,6 +36,7 @@ import { InvitationsModule } from '../invitations/invitations.module';
 			Institute,
 			UserToCourse,
 			CourseAreaTeacher,
+			CourseAreaWeeklyHours,
 			Area,
 		]),
 		forwardRef(() => GradesModule),

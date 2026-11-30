@@ -17,6 +17,7 @@ import {
 	QueryCourseDto,
 	QueryCourseAreaDto,
 	UpdateCourseAreaTeacherDto,
+	UpdateCourseAreaWeeklyHoursDto,
 } from './dto';
 import { AssignAreaToCourseDto } from './dto/assign-area-to-course.dto'; // New import
 import { Institute } from '../institutes/institute.entity';
@@ -30,6 +31,7 @@ import { UserToGroup } from '../users/userToGroup.entity';
 import { CourseAreaTeacher } from './course-area-teacher.entity';
 import { AssignAreaTeacherDto } from './dto/assign-area-teacher.dto';
 import { CourseArea } from './course-area.entity'; // New import
+import { CourseAreaWeeklyHours } from './course-area-weekly-hours.entity';
 import { CourseAccessService } from 'src/common/authorization/course-access.service';
 
 @Injectable()
@@ -51,8 +53,70 @@ export class CoursesService {
 		private readonly courseAreaTeacherRepository: Repository<CourseAreaTeacher>,
 		@InjectRepository(CourseArea) // New repository injection
 		private readonly courseAreaRepository: Repository<CourseArea>,
+		@InjectRepository(CourseAreaWeeklyHours)
+		private readonly courseAreaWeeklyHoursRepository: Repository<CourseAreaWeeklyHours>,
 		private readonly courseAccessService: CourseAccessService,
 	) {}
+
+	private assertValidWeeklyHours(weeklyHours: number): void {
+		if (!Number.isInteger(weeklyHours) || weeklyHours < 1 || weeklyHours > 40) {
+			throw new BadRequestException(
+				'La intensidad horaria semanal (IHS) debe ser un entero entre 1 y 40',
+			);
+		}
+	}
+
+	private assertValidIhsYear(year: number | undefined): void {
+		if (year === undefined || year === null || !Number.isInteger(Number(year))) {
+			throw new BadRequestException(
+				'Debe indicar el año lectivo de la intensidad horaria semanal',
+			);
+		}
+	}
+
+	private async setWeeklyHours(
+		courseId: number,
+		areaId: number,
+		year: number,
+		weeklyHours: number | null,
+	): Promise<void> {
+		const existing = await this.courseAreaWeeklyHoursRepository.findOne({
+			where: { course: { id: courseId }, area: { id: areaId }, year },
+		});
+
+		if (weeklyHours === null) {
+			if (existing) await this.courseAreaWeeklyHoursRepository.remove(existing);
+			return;
+		}
+
+		if (existing) {
+			existing.weeklyHours = weeklyHours;
+			await this.courseAreaWeeklyHoursRepository.save(existing);
+			return;
+		}
+
+		const row = this.courseAreaWeeklyHoursRepository.create({
+			course: { id: courseId } as Course,
+			area: { id: areaId } as Area,
+			year,
+			weeklyHours,
+		});
+		await this.courseAreaWeeklyHoursRepository.save(row);
+	}
+
+	private async assertCanManageCourseAreas(id: number, user: User): Promise<Course> {
+		const course: Course = await this.courseRepository
+			.findOneOrFail({ where: { id }, relations: ['institute'] })
+			.catch(() => {
+				throw new NotFoundException('Course not found');
+			});
+		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+			throw new ForbiddenException(
+				'You are not allowed to manage areas of this course',
+			);
+		}
+		return course;
+	}
 
 	private async isTeacherAssignedToCourse(
 		userId: number,
@@ -519,9 +583,20 @@ export class CoursesService {
 						: existingCourseArea.end_date;
 				existingCourseArea.active =
 					assignDto.active !== undefined ? assignDto.active : true;
-				createdCourseAreas.push(
-					await this.courseAreaRepository.save(existingCourseArea),
-				);
+				const saved = await this.courseAreaRepository.save(existingCourseArea);
+
+				if (assignDto.weeklyHours !== undefined) {
+					this.assertValidWeeklyHours(assignDto.weeklyHours);
+					this.assertValidIhsYear(assignDto.year);
+					await this.setWeeklyHours(
+						course.id,
+						area.id,
+						Number(assignDto.year),
+						assignDto.weeklyHours,
+					);
+				}
+
+				createdCourseAreas.push(saved);
 				continue;
 			}
 
@@ -532,7 +607,20 @@ export class CoursesService {
 				end_date: assignDto.end_date,
 				active: assignDto.active !== undefined ? assignDto.active : true,
 			});
-			createdCourseAreas.push(await this.courseAreaRepository.save(courseArea));
+			const saved = await this.courseAreaRepository.save(courseArea);
+
+			if (assignDto.weeklyHours !== undefined) {
+				this.assertValidWeeklyHours(assignDto.weeklyHours);
+				this.assertValidIhsYear(assignDto.year);
+				await this.setWeeklyHours(
+					course.id,
+					area.id,
+					Number(assignDto.year),
+					assignDto.weeklyHours,
+				);
+			}
+
+			createdCourseAreas.push(saved);
 		}
 
 		return createdCourseAreas;
@@ -576,15 +664,11 @@ export class CoursesService {
 		}
 	}
 
-	async getAreasByCourse(
+	private async assertCanViewCourseAreas(
 		id: number,
 		user: User,
-		query: QueryCourseAreaDto,
-	): Promise<Area[]> {
-		const userCourses: UserToCourse[] = await this.userToCourseRepository.find({
-			where: { user: { id: user.id }, active: true },
-			relations: ['course'],
-		});
+		year?: number,
+	): Promise<void> {
 		const course: Course = await this.courseRepository
 			.findOneOrFail({
 				where: { id },
@@ -602,7 +686,7 @@ export class CoursesService {
 			const allowed = await this.canAccessCourseAsStudentOrTeacher(
 				user,
 				id,
-				query.year,
+				year,
 			);
 			if (!allowed) {
 				throw new ForbiddenException(
@@ -610,6 +694,14 @@ export class CoursesService {
 				);
 			}
 		}
+	}
+
+	async getAreasByCourse(
+		id: number,
+		user: User,
+		query: QueryCourseAreaDto,
+	): Promise<Area[]> {
+		await this.assertCanViewCourseAreas(id, user, query.year);
 
 		const year = query.year !== undefined ? Number(query.year) : undefined;
 		const where: any = { course: { id } };
@@ -640,6 +732,53 @@ export class CoursesService {
 			if (ca.area?.id) unique.set(ca.area.id, ca.area);
 		}
 		return Array.from(unique.values());
+	}
+
+	async getWeeklyHoursByCourse(
+		id: number,
+		user: User,
+		year?: number,
+	): Promise<Array<{ areaId: number; weeklyHours: number }>> {
+		await this.assertCanViewCourseAreas(id, user, year);
+
+		const where: any = { course: { id } };
+		if (year !== undefined && year !== null && Number.isInteger(Number(year))) {
+			where.year = Number(year);
+		}
+
+		const rows = await this.courseAreaWeeklyHoursRepository.find({
+			where,
+			relations: ['area'],
+		});
+		return rows
+			.filter((row) => row.area?.id)
+			.map((row) => ({ areaId: row.area.id, weeklyHours: row.weeklyHours }));
+	}
+
+	async updateWeeklyHours(
+		id: number,
+		areaId: number,
+		dto: UpdateCourseAreaWeeklyHoursDto,
+		user: User,
+	): Promise<{ courseId: number; areaId: number; year: number; weeklyHours: number | null }> {
+		const course = await this.assertCanManageCourseAreas(id, user);
+		const area = await this.areaRepository.findOneBy({ id: areaId });
+		if (!area) {
+			throw new NotFoundException(`Area with ID ${areaId} not found`);
+		}
+		const assignment = await this.courseAreaRepository.findOne({
+			where: { course: { id: course.id }, area: { id: area.id } },
+		});
+		if (!assignment) {
+			throw new NotFoundException('Area is not assigned to this course');
+		}
+
+		this.assertValidIhsYear(dto.year);
+		const weeklyHours = dto.weeklyHours === undefined ? null : dto.weeklyHours;
+		if (weeklyHours !== null) this.assertValidWeeklyHours(weeklyHours);
+
+		await this.setWeeklyHours(course.id, area.id, Number(dto.year), weeklyHours);
+		return { courseId: course.id, areaId: area.id, year: Number(dto.year), weeklyHours };
 	}
 
 	async getLessonsByCourse(id: number, user: User): Promise<Lesson[]> {

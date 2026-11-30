@@ -127,7 +127,7 @@ export class AuthService {
 
 			const userToCourseEntity = manager.create(UserToCourse, {
 				year: new Date().getFullYear(),
-				rol: Role.Director,
+				rol: Role.DirectorCurso,
 				active: true,
 				course: savedCourse,
 				user: savedUser,

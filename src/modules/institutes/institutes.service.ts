@@ -81,10 +81,14 @@ export class InstitutesService {
 		instituteDto: UpdateInstituteDto,
 		user: User,
 	): Promise<Institute> {
-		if (user.rol !== Role.Admin && user.institute.id !== id)
+		if (
+			user.rol !== Role.Admin &&
+			(user.rol !== Role.Director || user.institute?.id !== id)
+		) {
 			throw new ForbiddenException(
-				'You are not allowed to update this institute',
+				'Only an administrator or the institute rector can update this institute',
 			);
+		}
 
 		const updateData: any = { id };
 		if (instituteDto.name !== undefined) updateData.name = instituteDto.name;

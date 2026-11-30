@@ -46,7 +46,17 @@ export class SaveAttendanceSessionDto {
 
 	@IsOptional()
 	@IsString()
+	@Matches(/^([01]\d|2[0-3]):[0-5]\d$/, {
+		message: 'closingTime debe tener formato HH:mm',
+	})
 	closingTime?: string | null;
+
+	@IsOptional()
+	@IsString()
+	@Matches(/^([01]\d|2[0-3]):[0-5]\d$/, {
+		message: 'startTime debe tener formato HH:mm',
+	})
+	startTime?: string | null;
 
 	@IsInt()
 	year: number;
@@ -57,6 +67,10 @@ export class SaveAttendanceSessionDto {
 	@IsOptional()
 	@IsInt()
 	lessonId?: number | null;
+
+	@IsOptional()
+	@IsString()
+	authCode?: string;
 
 	@IsArray()
 	@ValidateNested({ each: true })
@@ -87,4 +101,11 @@ export class QueryAttendanceDto {
 	@Type(() => Number)
 	@IsInt()
 	lessonId?: number;
+
+	@IsOptional()
+	@IsString()
+	@Matches(/^([01]\d|2[0-3]):[0-5]\d$/, {
+		message: 'startTime debe tener formato HH:mm',
+	})
+	startTime?: string;
 }

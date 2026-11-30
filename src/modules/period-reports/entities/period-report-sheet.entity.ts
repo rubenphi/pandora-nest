@@ -40,9 +40,9 @@ export class PeriodReportSheet {
 	@JoinColumn({ name: 'periodId' })
 	period: Period;
 
-	@ManyToOne(() => Area, { nullable: true })
+	@ManyToOne(() => Area, { nullable: false })
 	@JoinColumn({ name: 'areaId' })
-	area: Area | null;
+	area: Area;
 
 	@Column({ type: 'int' })
 	year: number;

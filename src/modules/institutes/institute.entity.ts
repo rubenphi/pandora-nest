@@ -27,6 +27,7 @@ import { Grade } from '../grades/grade.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
 import { UserToGroup } from '../users/userToGroup.entity';
 import { StudentCriterionScore } from '../student-criterion-scores/student-criterion-score.entity';
+import { BrandingConfig } from './branding.interface';
 
 export interface DimensionWeights {
 	saber: number;
@@ -150,6 +151,8 @@ export class Institute {
 	owner: User;
 	@Column({ type: 'simple-json', nullable: true })
 	academicConfig?: AcademicConfig | null;
+	@Column({ type: 'simple-json', nullable: true })
+	brandingConfig?: BrandingConfig | null;
 	@Column({ nullable: false })
 	exist: boolean;
 	@CreateDateColumn()

@@ -29,11 +29,13 @@ export class GradesController {
 		return this.gradesService.create(createGradeDto, user);
 	}
 
+	@Auth()
 	@Get()
 	findAll(@Query() queryGrades: QueryGradeDto): Promise<Grade[]> {
 		return this.gradesService.findAll(queryGrades);
 	}
 
+	@Auth()
 	@Get('stats/count-by-year')
 	countGradesByYear(
 		@Query('instituteId') instituteId: number,
@@ -45,15 +47,23 @@ export class GradesController {
 		);
 	}
 
+	@Auth()
 	@Get('averages')
 	getStudentAverages(
 		@Query('courseId') courseId: number,
 		@Query('periodId') periodId: number,
 		@Query('year') year: number,
+		@Query('areaId') areaId?: number,
 	) {
-		return this.gradesService.getStudentAverages(courseId, periodId, year);
+		return this.gradesService.getStudentAverages(
+			Number(courseId),
+			Number(periodId),
+			Number(year),
+			areaId ? Number(areaId) : undefined,
+		);
 	}
 
+	@Auth()
 	@Get('audit')
 	getCourseAudit(
 		@Query('courseId') courseId: number,
@@ -69,6 +79,7 @@ export class GradesController {
 		);
 	}
 
+	@Auth()
 	@Get(':id')
 	findOne(@Param('id') id: string): Promise<Grade> {
 		return this.gradesService.findOne(+id);
@@ -84,8 +95,9 @@ export class GradesController {
 		return this.gradesService.update(+id, updateGradeDto, user);
 	}
 
+	@Auth()
 	@Delete(':id')
-	remove(@Param('id') id: string): Promise<void> {
-		return this.gradesService.remove(+id);
+	remove(@Param('id') id: string, @User() user: UserEntity): Promise<void> {
+		return this.gradesService.remove(+id, user);
 	}
 }

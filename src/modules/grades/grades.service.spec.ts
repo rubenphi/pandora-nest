@@ -11,6 +11,7 @@ import { ActivityEvidence } from '../activity-evidences/activity-evidence.entity
 import { StudentCriterionScore } from '../student-criterion-scores/student-criterion-score.entity';
 import { Answer } from '../answers/answer.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
+import { PeriodReportsService } from '../period-reports/period-reports.service';
 
 describe('GradesService', () => {
 	let service: GradesService;
@@ -54,6 +55,10 @@ describe('GradesService', () => {
 				{
 					provide: getRepositoryToken(UserToCourse),
 					useValue: mockUserToCourseRepo,
+				},
+				{
+					provide: PeriodReportsService,
+					useValue: { assertCanEditGrades: jest.fn() },
 				},
 			],
 		}).compile();

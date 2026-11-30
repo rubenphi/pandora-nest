@@ -91,6 +91,13 @@ export class PeriodReportsController {
 		return this.service.generateReports(dto, user);
 	}
 
+	@Roles(Role.Admin, Role.Director, Role.Coordinator)
+	@Auth()
+	@Post('finalize')
+	finalizeDue(@Body() dto: GeneratePeriodReportsDto, @User() user: UserEntity) {
+		return this.service.finalizeDueReports(dto, user);
+	}
+
 	@Auth()
 	@Post('unlock')
 	unlock(@Body() dto: UnlockPeriodReportsDto, @User() user: UserEntity) {
