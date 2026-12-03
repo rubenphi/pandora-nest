@@ -77,4 +77,22 @@ describe('annual-report.util (plan 03)', () => {
 		expect(puestos.get(4)).toBe(4);
 		expect(puestos.has(5)).toBe(false);
 	});
+
+	it('comparte puesto con exactitud de 2 decimales en múltiples empates', () => {
+		const puestos = asignarPuestos([
+			{ studentId: 1, promedio: 5 },
+			{ studentId: 2, promedio: 5.004 },
+			{ studentId: 3, promedio: 4.301 },
+			{ studentId: 4, promedio: 4.299 },
+			{ studentId: 5, promedio: 4 },
+			{ studentId: 6, promedio: 4 },
+		]);
+
+		expect(puestos.get(1)).toBe(1);
+		expect(puestos.get(2)).toBe(1);
+		expect(puestos.get(3)).toBe(3);
+		expect(puestos.get(4)).toBe(3);
+		expect(puestos.get(5)).toBe(5);
+		expect(puestos.get(6)).toBe(5);
+	});
 });

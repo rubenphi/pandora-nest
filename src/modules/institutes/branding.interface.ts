@@ -31,6 +31,19 @@ export interface BrandingConfig {
 	municipality?: string | null;
 	website?: string | null;
 	accessKey?: string | null;
+	daneCode?: string | null;
+	nit?: string | null;
+	icfesCode?: string | null;
+	resolutionText?: string | null;
+	jornada?: string | null;
+	address?: string | null;
+	phone?: string | null;
+	rectorName?: string | null;
+	rectorDocument?: string | null;
+	rectorTitle?: string | null;
+	secretaryName?: string | null;
+	secretaryDocument?: string | null;
+	secretaryTitle?: string | null;
 	signatures?: BrandingSignatures;
 	applyTo?: BrandingApplyTo;
 }
@@ -51,6 +64,19 @@ export const DEFAULT_BRANDING_CONFIG: BrandingConfig = {
 	municipality: null,
 	website: null,
 	accessKey: null,
+	daneCode: null,
+	nit: null,
+	icfesCode: null,
+	resolutionText: null,
+	jornada: null,
+	address: null,
+	phone: null,
+	rectorName: null,
+	rectorDocument: null,
+	rectorTitle: null,
+	secretaryName: null,
+	secretaryDocument: null,
+	secretaryTitle: null,
 	signatures: { rector: null, director: null },
 	applyTo: {
 		officialReports: true,

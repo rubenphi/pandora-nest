@@ -331,6 +331,8 @@ export class PeriodReportsService {
 		year: number,
 		institute?: { nameOrder?: Institute['nameOrder'] } | null,
 	) {
+		const enrolledStudents = await this.getStudentsForCourse(courseId, year);
+		if (enrolledStudents.length === 0) return [];
 		const assignments = await this.courseAreaTeacherRepo.find({
 			where: { course: { id: courseId }, year, active: true },
 			relations: ['area', 'teacher'],
@@ -415,6 +417,7 @@ export class PeriodReportsService {
 		const hasOfficial = reports.some((r) => r.status === PeriodOfficialReportStatus.Generated);
 		const now = Date.now();
 		const deadlinePassed = deadline ? new Date(deadline.deadlineAt).getTime() < now : false;
+		const enrolledStudentsCount = (await this.getStudentsForCourse(courseId, year)).length;
 		const missingSubjectSnapshots = await this.getMissingSubjectSnapshots(courseId, periodId, year, course.institute);
 		const pendingOfficialGeneration =
 			deadlinePassed && !hasOfficial && missingSubjectSnapshots.length === 0;
@@ -456,6 +459,7 @@ export class PeriodReportsService {
 			pendingOfficialGeneration,
 			canManageOfficial: this.canManageOfficial(user),
 			isStaff: this.isStaff(user),
+			enrolledStudentsCount,
 			missingSubjectSnapshots,
 			unlock: unlock ? { expiresAt: unlock.expiresAt, targetId: unlock.targetId } : null,
 			sheet: sheet
@@ -843,7 +847,7 @@ export class PeriodReportsService {
 		studentDocumentType?: string | null;
 		studentCode?: string | null;
 		sede?: string | null;
-		areas: Array<{ areaId?: number; areaName: string; average: number | null; teacherName?: string | null; weeklyHours?: number | null; fall?: number | null; fromSnapshot: boolean; autoCreated?: boolean }>;
+		areas: Array<{ areaId?: number; areaName: string; average: number | null; teacherName?: string | null; weeklyHours?: number | null; fall?: number | null; observation?: string | null; fromSnapshot: boolean; autoCreated?: boolean }>;
 		generalAverage: number | null;
 		lateCount: number | null;
 		generatedAt: Date;
@@ -1069,8 +1073,14 @@ export class PeriodReportsService {
 		};
 
 		dibujarCabeceraTabla();
-		const rowH = 6.6;
 		for (const [indice, area] of report.areas.entries()) {
+			const docente = this.safeText(area.teacherName);
+			const obsText = this.safeText(area.observation);
+			doc.setFont('helvetica', 'normal');
+			doc.setFontSize(6.1);
+			const obsLines: string[] = obsText ? doc.splitTextToSize(obsText, cols[0].w - 4) : [];
+			const headerOffset = docente ? 6.2 : 4.2;
+			const rowH = Math.max(6.6, headerOffset + (obsLines.length ? obsLines.length * 2.7 + 1.4 : 0));
 			ensureSpace(rowH);
 			if (indice % 2 === 1) {
 				doc.setFillColor(...superficie);
@@ -1082,7 +1092,6 @@ export class PeriodReportsService {
 			const avg = area.average;
 			const perf = resolvePerformanceLevel(avg, report.academicConfig, report.year);
 			const esBajo = perf?.key === 'bajo';
-			const docente = this.safeText(area.teacherName);
 			doc.setFont('helvetica', 'bold');
 			doc.setFontSize(7.8);
 			doc.setTextColor(15, 23, 42);
@@ -1095,12 +1104,22 @@ export class PeriodReportsService {
 			} else {
 				doc.text(this.safeText(area.areaName), m + 2.5, y + 4.1, { maxWidth: cols[0].w - 4 });
 			}
+			if (obsLines.length) {
+				doc.setFont('helvetica', 'normal');
+				doc.setFontSize(6.1);
+				doc.setTextColor(51, 65, 85);
+				const obsStartY = y + (docente ? 8.1 : 6.4);
+				obsLines.forEach((lineTxt, li) => {
+					doc.text(lineTxt, m + 2.5, obsStartY + li * 2.7, { maxWidth: cols[0].w - 4 });
+				});
+			}
 			const values = [
 				area.fall == null ? '-' : String(area.fall),
 				area.weeklyHours == null ? '-' : String(area.weeklyHours),
 				avg == null ? '-' : Number(avg).toFixed(1),
 				perf?.shortLabel || '-',
 			];
+			const cellTextY = y + Math.min(rowH / 2 + 1, 4.6);
 			for (let i = 1; i < cols.length; i++) {
 				const cx = m + cols.slice(0, i).reduce((s, cc) => s + cc.w, 0);
 				const col = cols[i];
@@ -1108,22 +1127,22 @@ export class PeriodReportsService {
 				if (i === 3 && esBajo && perf) {
 					const { fondo, texto } = parDesempeno(perf.color);
 					doc.setFillColor(...fondo);
-					doc.roundedRect(cx + 0.8, y + 1, col.w - 1.6, rowH - 2, 1.6, 1.6, 'F');
+					doc.roundedRect(cx + 0.8, y + 1, col.w - 1.6, Math.min(rowH - 2, 5.2), 1.6, 1.6, 'F');
 					doc.setTextColor(...texto);
 					doc.setFont('helvetica', 'bold');
 					doc.setFontSize(7.8);
-					doc.text(values[i - 1], centro, y + 4.1, { align: 'center', maxWidth: col.w - 2 });
+					doc.text(values[i - 1], centro, cellTextY, { align: 'center', maxWidth: col.w - 2 });
 					continue;
 				}
 				if (i === 4 && perf) {
 					const { fondo, texto } = parDesempeno(perf.color);
-					dibujarBadge(perf.shortLabel, cx + 1.2, y + 1.2, col.w - 2.4, fondo, texto, rowH - 2.4, 6.3);
+					dibujarBadge(perf.shortLabel, cx + 1.2, y + 1.2, col.w - 2.4, fondo, texto, Math.min(rowH - 2.4, 4.6), 6.3);
 					continue;
 				}
 				doc.setTextColor(15, 23, 42);
 				doc.setFont('helvetica', i === 3 ? 'bold' : 'normal');
 				doc.setFontSize(7.6);
-				doc.text(values[i - 1], centro, y + 4.1, { align: 'center', maxWidth: col.w - 2 });
+				doc.text(values[i - 1], centro, cellTextY, { align: 'center', maxWidth: col.w - 2 });
 			}
 			y += rowH;
 		}
@@ -1356,14 +1375,16 @@ export class PeriodReportsService {
 				vals.length ? vals.reduce((sum, v) => sum + Number(v), 0) / vals.length : null,
 			);
 		}
-		const rankedStudents = allStudents
-			.filter((st) => generalAverageByStudent.get(st.id) != null)
-			.sort((a, b) => Number(generalAverageByStudent.get(b.id)) - Number(generalAverageByStudent.get(a.id)));
-		const placeByStudent = new Map(rankedStudents.map((st, index) => [st.id, index + 1]));
+		const placeByStudent = asignarPuestos(
+			allStudents.map((st) => ({
+				studentId: st.id,
+				promedio: generalAverageByStudent.get(st.id) ?? null,
+			})),
+		);
 
 		// Puestos por grado e institución: solo si todos los cursos del alcance tienen snapshots completos.
 		const allInstituteCourses = await this.courseRepo.find({
-			where: { institute: { id: course.institute?.id } },
+			where: { institute: { id: course.institute?.id }, exist: true },
 			relations: ['educationGradeLevel'],
 			order: { name: 'ASC' },
 		});
@@ -1447,21 +1468,106 @@ export class PeriodReportsService {
 
 		const baseDir = getUploadsDir();
 		const branding = await this.brandingService.resolveForRendering(course.institute?.id);
+
+		// Resolver observaciones registradas en las planillas (códigos 1-20 personales, 21-220 área, 221-420 generales)
+		const legacyCodeMap: Record<number, number> = { 91: 1, 92: 2, 93: 3, 94: 4, 95: 5, 96: 6, 97: 7, 98: 8 };
+		const defaultPersonalMap = new Map<number, string>(
+			this.defaultPersonalCodes().map((c) => [c.code, c.label]),
+		);
+		const generalCodeMap = new Map<number, string>();
+		const areaCodeMaps = new Map<number, Map<number, string>>();
+		if (course.institute?.id && course.educationGradeLevel?.id) {
+			const banks = await this.codeBankRepo.find({
+				where: {
+					institute: { id: course.institute.id },
+					year: dto.year,
+					educationGradeLevel: { id: course.educationGradeLevel.id },
+				},
+				relations: ['area'],
+			});
+			for (const bank of banks) {
+				const target = bank.type === 'GENERAL'
+					? generalCodeMap
+					: (bank.area?.id ? (areaCodeMaps.get(bank.area.id) || new Map<number, string>()) : null);
+				if (!target) continue;
+				for (const item of bank.codes || []) {
+					const n = Number(item?.code);
+					const lbl = String(item?.label || '').trim();
+					if (Number.isFinite(n) && lbl) target.set(Math.trunc(n), lbl);
+				}
+				if (bank.type === 'AREA' && bank.area?.id) areaCodeMaps.set(bank.area.id, target);
+			}
+		}
+		const sheetPersonalMaps = new Map<number, Map<number, string>>();
+		const sheetStudentCodes = new Map<string, { c1: number | null; c2: number | null }>();
+		for (const sh of sheets) {
+			const aId = sh.area?.id;
+			if (!aId) continue;
+			const pMap = new Map<number, string>(defaultPersonalMap);
+			for (const item of sh.personalCodes || []) {
+				const n = Number(item?.code);
+				const lbl = String(item?.label || '').trim();
+				if (Number.isFinite(n) && n >= 1 && n <= 20 && lbl) pMap.set(Math.trunc(n), lbl);
+			}
+			sheetPersonalMaps.set(aId, pMap);
+			for (const st of sh.students || []) {
+				if (!st.student?.id) continue;
+				sheetStudentCodes.set(`${aId}:${st.student.id}`, {
+					c1: st.judgmentCode ?? null,
+					c2: st.judgmentCode2 ?? null,
+				});
+			}
+		}
+		const normalizeObsSentence = (txt: string) => {
+			let s = String(txt || '').trim();
+			if (!s) return '';
+			s = s.charAt(0).toUpperCase() + s.slice(1);
+			if (!/[.!?]$/.test(s)) s += '.';
+			return s;
+		};
+		const defaultCodeForAvg = (avg: number | null): number | null => {
+			if (avg == null || !Number.isFinite(Number(avg))) return null;
+			const perf = resolvePerformanceLevel(Number(avg), course.institute?.academicConfig, dto.year);
+			const keyToCode: Record<string, number> = { superior: 1, alto: 2, basico: 3, bajo: 5 };
+			return perf?.key ? (keyToCode[perf.key] ?? null) : null;
+		};
+		const resolveAreaObservation = (areaId: number, studentId: number, avg: number | null): string | null => {
+			const pair = sheetStudentCodes.get(`${areaId}:${studentId}`);
+			const c1 = pair?.c1 ?? defaultCodeForAvg(avg);
+			const c2 = pair?.c2 ?? null;
+			const lookup = (raw: number | null): string => {
+				if (raw == null) return '';
+				const n0 = Number(raw);
+				if (!Number.isFinite(n0)) return '';
+				const n = legacyCodeMap[n0] ?? Math.trunc(n0);
+				if (n >= 1 && n <= 20) return sheetPersonalMaps.get(areaId)?.get(n) || defaultPersonalMap.get(n) || '';
+				if (n >= 21 && n <= 220) return areaCodeMaps.get(areaId)?.get(n) || '';
+				if (n >= 221 && n <= 420) return generalCodeMap.get(n) || '';
+				return '';
+			};
+			const parts = [lookup(c1), lookup(c2)].map(normalizeObsSentence).filter(Boolean);
+			return parts.length ? parts.join(' ') : null;
+		};
+
 		const generated: any[] = [];
 		for (const student of students) {
 			const studentAttendance = attendanceByStudent.get(student.id);
-			const areaRows = areas.map((area) => ({
-				areaId: area.id,
-				areaName: area.name,
-				average: areaAverages.get(area.id)?.get(student.id) ?? null,
-				teacherName: area.teacherName,
-				weeklyHours: weeklyHoursByArea.get(area.id) ?? null,
-				fall: attendanceSummary.hasLessonSessions
-					? (studentAttendance?.fallByArea[area.id] ?? 0)
-					: null,
-				fromSnapshot: sheetByArea.has(area.id),
-				autoCreated: autoCreatedSubjectSnapshots.some((a) => a.areaId === area.id),
-			}));
+			const areaRows = areas.map((area) => {
+				const avg = areaAverages.get(area.id)?.get(student.id) ?? null;
+				return {
+					areaId: area.id,
+					areaName: area.name,
+					average: avg,
+					teacherName: area.teacherName,
+					weeklyHours: weeklyHoursByArea.get(area.id) ?? null,
+					fall: attendanceSummary.hasLessonSessions
+						? (studentAttendance?.fallByArea[area.id] ?? 0)
+						: null,
+					observation: resolveAreaObservation(area.id, student.id, avg),
+					fromSnapshot: sheetByArea.has(area.id),
+					autoCreated: autoCreatedSubjectSnapshots.some((a) => a.areaId === area.id),
+				};
+			});
 			const generalAverage = generalAverageByStudent.get(student.id) ?? null;
 
 			const periodEntity = period;
@@ -1772,6 +1878,8 @@ export class PeriodReportsService {
 					cursoId: course.id,
 					curso: course.name,
 					sede: course.sede?.name ?? null,
+					gradeLevelName: course.educationGradeLevel?.name ?? null,
+					gradeLevelOrder: course.educationGradeLevel?.order ?? null,
 					enrollmentStatus: enrollment.enrollmentStatus,
 					areas: areaResultsConNotas,
 					promedio,
@@ -1783,18 +1891,20 @@ export class PeriodReportsService {
 					aviso: avisos.join(' · ') || null,
 					puestoCurso: null,
 					puestoGrado: null,
+					puestoNivel: null,
 					puestoInstitucion: null,
 				});
 			}
 		}
 
 		const allInstituteCourses = await this.courseRepo.find({
-			where: { institute: { id: instituteId } },
-			relations: ['educationGradeLevel'],
+			where: { institute: { id: instituteId }, exist: true },
+			relations: ['educationGradeLevel', 'educationGradeLevel.educationLevel'],
 			order: { name: 'ASC' },
 		});
 		const missingSnapshotCourses: any[] = [];
 		const missingByGradeLevel = new Map<number, any[]>();
+		const missingByEducationLevel = new Map<number, any[]>();
 		for (const c of allInstituteCourses) {
 			let courseMissing = false;
 			for (const period of periods) {
@@ -1815,16 +1925,24 @@ export class PeriodReportsService {
 				arr.push({ courseId: c.id, courseName: c.name });
 				missingByGradeLevel.set(c.educationGradeLevel.id, arr);
 			}
+			if (courseMissing && c.educationGradeLevel?.educationLevel?.id) {
+				const elId = c.educationGradeLevel.educationLevel.id;
+				const arr = missingByEducationLevel.get(elId) || [];
+				arr.push({ courseId: c.id, courseName: c.name });
+				missingByEducationLevel.set(elId, arr);
+			}
 		}
 
 		const institutionRankAvailable = missingSnapshotCourses.length === 0;
 		const loadedCourseIds = new Set(courses.map((c) => c.id));
-		const extraRankeables: Array<{ studentId: number; promedio: number; cursoId: number; gradeLevelId: number | null }> = [];
+		const extraRankeables: Array<{ studentId: number; promedio: number; cursoId: number; gradeLevelId: number | null; educationLevelId: number | null }> = [];
 		for (const c of allInstituteCourses) {
 			if (loadedCourseIds.has(c.id)) continue;
 			const glId = c.educationGradeLevel?.id ?? null;
+			const elId = c.educationGradeLevel?.educationLevel?.id ?? null;
 			const gradeAvailable = glId ? !missingByGradeLevel.has(glId) : false;
-			if (!institutionRankAvailable && !gradeAvailable) continue;
+			const levelAvailable = elId ? !missingByEducationLevel.has(elId) : false;
+			if (!institutionRankAvailable && !gradeAvailable && !levelAvailable) continue;
 			const areas = await this.getCourseAreas(c.id, dto.year, institute);
 			const enrollments = await this.userToCourseRepo.find({
 				where: { course: { id: c.id }, year: dto.year, rol: 'student' },
@@ -1862,7 +1980,7 @@ export class PeriodReportsService {
 				);
 				const { promedio } = calcularPromedioGeneral(areaResults);
 				if (promedio !== null) {
-					extraRankeables.push({ studentId: student.id, promedio, cursoId: c.id, gradeLevelId: glId });
+					extraRankeables.push({ studentId: student.id, promedio, cursoId: c.id, gradeLevelId: glId, educationLevelId: elId });
 				}
 			}
 		}
@@ -1875,6 +1993,7 @@ export class PeriodReportsService {
 					promedio: s.promedio as number,
 					cursoId: s.cursoId,
 					gradeLevelId: courses.find((c) => c.id === s.cursoId)?.educationGradeLevel?.id ?? null,
+					educationLevelId: courses.find((c) => c.id === s.cursoId)?.educationGradeLevel?.educationLevel?.id ?? null,
 				})),
 			...extraRankeables,
 		];
@@ -1894,13 +2013,30 @@ export class PeriodReportsService {
 			);
 		}
 
+		const educationLevelIds = [...new Set(
+			allInstituteCourses.map((c) => c.educationGradeLevel?.educationLevel?.id).filter((id): id is number => !!id),
+		)];
+		const puestosPorNivel = new Map<number, Map<number, number>>();
+		const educationLevelRankAvailability: Record<number, boolean> = {};
+		for (const elId of educationLevelIds) {
+			const available = !missingByEducationLevel.has(elId);
+			educationLevelRankAvailability[elId] = available;
+			puestosPorNivel.set(
+				elId,
+				available ? asignarPuestos(rankeables.filter((r) => r.educationLevelId === elId)) : new Map<number, number>(),
+			);
+		}
+
 		for (const curso of courses) {
 			const puestosCurso = asignarPuestos(rankeables.filter((s) => s.cursoId === curso.id));
 			const glId = curso.educationGradeLevel?.id ?? null;
+			const elId = curso.educationGradeLevel?.educationLevel?.id ?? null;
 			const puestosGrado = glId ? puestosPorGrado.get(glId) : undefined;
+			const puestosNivel = elId ? puestosPorNivel.get(elId) : undefined;
 			for (const estudiante of students.filter((s) => s.cursoId === curso.id)) {
 				estudiante.puestoCurso = puestosCurso.get(estudiante.studentId) ?? null;
 				estudiante.puestoGrado = glId && gradeRankAvailability[glId] ? (puestosGrado?.get(estudiante.studentId) ?? null) : null;
+				estudiante.puestoNivel = elId && educationLevelRankAvailability[elId] ? (puestosNivel?.get(estudiante.studentId) ?? null) : null;
 				estudiante.puestoInstitucion = puestosInstitucion.get(estudiante.studentId) ?? null;
 			}
 		}
@@ -2020,7 +2156,7 @@ export class PeriodReportsService {
 			};
 		});
 
-		const courseWhere: any = { institute: { id: instituteId } };
+		const courseWhere: any = { institute: { id: instituteId }, exist: true };
 		if (dto.gradeLevelId) courseWhere.educationGradeLevel = { id: dto.gradeLevelId };
 		const allCourses = dto.courseId
 			? [await this.getCourse(dto.courseId, user)]
@@ -2035,8 +2171,8 @@ export class PeriodReportsService {
 		const rankingCourses = dto.courseId
 			? await this.courseRepo.find({
 					where: dto.gradeLevelId
-						? { institute: { id: instituteId }, educationGradeLevel: { id: dto.gradeLevelId } }
-						: { institute: { id: instituteId } },
+						? { institute: { id: instituteId }, exist: true, educationGradeLevel: { id: dto.gradeLevelId } }
+						: { institute: { id: instituteId }, exist: true },
 					relations: ['sede', 'institute', 'educationGradeLevel', 'educationGradeLevel.educationLevel'],
 					order: { name: 'ASC' },
 				})
@@ -2056,6 +2192,7 @@ export class PeriodReportsService {
 					courseId: course.id,
 					courseName: course.name,
 					gradeLevelId: course.educationGradeLevel?.id ?? null,
+					educationLevelId: course.educationGradeLevel?.educationLevel?.id ?? null,
 					missing: missingSubjectSnapshots.map((m) => ({ areaId: m.areaId, areaName: m.areaName })),
 				});
 			}
@@ -2165,6 +2302,8 @@ export class PeriodReportsService {
 					cursoId: course.id,
 					curso: course.name,
 					sede: course.sede?.name ?? null,
+					gradeLevelName: course.educationGradeLevel?.name ?? null,
+					gradeLevelOrder: course.educationGradeLevel?.order ?? null,
 					enrollmentStatus: enrollment.enrollmentStatus,
 					areas: forRankingOnly ? undefined : areaResults,
 					promedio,
@@ -2176,6 +2315,7 @@ export class PeriodReportsService {
 					aviso: avisos.join(' · ') || null,
 					puestoCurso: null,
 					puestoGrado: null,
+					puestoNivel: null,
 					puestoInstitucion: null,
 					_rankingOnly: forRankingOnly,
 				});
@@ -2193,6 +2333,7 @@ export class PeriodReportsService {
 		}
 
 		const courseGradeLevel = new Map(rankingCourses.map((c) => [c.id, c.educationGradeLevel?.id ?? null]));
+		const courseEducationLevel = new Map(rankingCourses.map((c) => [c.id, c.educationGradeLevel?.educationLevel?.id ?? null]));
 		const rankeables = students
 			.filter((s) => s.promedio !== null)
 			.map((s) => ({
@@ -2200,17 +2341,25 @@ export class PeriodReportsService {
 				promedio: s.promedio as number,
 				cursoId: s.cursoId,
 				gradeLevelId: courseGradeLevel.get(s.cursoId) ?? null,
+				educationLevelId: courseEducationLevel.get(s.cursoId) ?? null,
 			}));
 		const institutionRankAvailable = missingSnapshotCourses.length === 0;
 		const puestosInstitucion = institutionRankAvailable ? asignarPuestos(rankeables) : new Map<number, number>();
 
 		const gradeLevelIds = [...new Set(rankeables.map((r) => r.gradeLevelId).filter((id): id is number => !!id))];
 		const missingByGradeLevel = new Map<number, any[]>();
+		const missingByEducationLevel = new Map<number, any[]>();
 		for (const m of missingSnapshotCourses) {
-			if (!m.gradeLevelId) continue;
-			const arr = missingByGradeLevel.get(m.gradeLevelId) || [];
-			arr.push({ courseId: m.courseId, courseName: m.courseName });
-			missingByGradeLevel.set(m.gradeLevelId, arr);
+			if (m.gradeLevelId) {
+				const arr = missingByGradeLevel.get(m.gradeLevelId) || [];
+				arr.push({ courseId: m.courseId, courseName: m.courseName });
+				missingByGradeLevel.set(m.gradeLevelId, arr);
+			}
+			if (m.educationLevelId) {
+				const arr = missingByEducationLevel.get(m.educationLevelId) || [];
+				arr.push({ courseId: m.courseId, courseName: m.courseName });
+				missingByEducationLevel.set(m.educationLevelId, arr);
+			}
 		}
 		const puestosPorGrado = new Map<number, Map<number, number>>();
 		const gradeRankAvailability: Record<number, boolean> = {};
@@ -2223,13 +2372,28 @@ export class PeriodReportsService {
 			);
 		}
 
+		const educationLevelIds = [...new Set(rankeables.map((r) => r.educationLevelId).filter((id): id is number => !!id))];
+		const puestosPorNivel = new Map<number, Map<number, number>>();
+		const educationLevelRankAvailability: Record<number, boolean> = {};
+		for (const elId of educationLevelIds) {
+			const available = !missingByEducationLevel.has(elId);
+			educationLevelRankAvailability[elId] = available;
+			puestosPorNivel.set(
+				elId,
+				available ? asignarPuestos(rankeables.filter((r) => r.educationLevelId === elId)) : new Map<number, number>(),
+			);
+		}
+
 		for (const course of rankingCourses) {
 			const puestosCurso = asignarPuestos(rankeables.filter((s) => s.cursoId === course.id));
 			const glId = course.educationGradeLevel?.id ?? null;
+			const elId = course.educationGradeLevel?.educationLevel?.id ?? null;
 			const puestosGrado = glId ? puestosPorGrado.get(glId) : undefined;
+			const puestosNivel = elId ? puestosPorNivel.get(elId) : undefined;
 			for (const estudiante of students.filter((s) => s.cursoId === course.id)) {
 				estudiante.puestoCurso = puestosCurso.get(estudiante.studentId) ?? null;
 				estudiante.puestoGrado = glId && gradeRankAvailability[glId] ? (puestosGrado?.get(estudiante.studentId) ?? null) : null;
+				estudiante.puestoNivel = elId && educationLevelRankAvailability[elId] ? (puestosNivel?.get(estudiante.studentId) ?? null) : null;
 				estudiante.puestoInstitucion = puestosInstitucion.get(estudiante.studentId) ?? null;
 			}
 		}

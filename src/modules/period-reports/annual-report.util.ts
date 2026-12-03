@@ -83,11 +83,12 @@ export function calcularPromedioGeneral(areas: AreaAnnualResult[]): AnnualAverag
 export function asignarPuestos<T extends RankableStudent>(estudiantes: T[]): Map<number, number> {
 	const puestos = new Map<number, number>();
 	const conPromedio = estudiantes
-		.filter((e) => e.promedio !== null && !Number.isNaN(e.promedio))
-		.sort((a, b) => (b.promedio as number) - (a.promedio as number));
+		.filter((e) => e.promedio !== null && Number.isFinite(Number(e.promedio)))
+		.map((e) => ({ studentId: e.studentId, promedio2: round2(Number(e.promedio)) }))
+		.sort((a, b) => b.promedio2 - a.promedio2);
 
 	conPromedio.forEach((estudiante, indice) => {
-		if (indice === 0 || estudiante.promedio !== conPromedio[indice - 1].promedio) {
+		if (indice === 0 || estudiante.promedio2 !== conPromedio[indice - 1].promedio2) {
 			puestos.set(estudiante.studentId, indice + 1);
 		} else {
 			puestos.set(estudiante.studentId, puestos.get(conPromedio[indice - 1].studentId) as number);

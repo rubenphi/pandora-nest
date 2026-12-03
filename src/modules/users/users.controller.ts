@@ -148,6 +148,7 @@ export class UsersController {
 		return this.userService.deactivateUserAssignments(
 			id,
 			deactivateDto.assignmentTypes,
+			deactivateDto.enrollmentStatus,
 		);
 	}
 }

@@ -1,5 +1,6 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsArray, IsEnum } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsArray, IsEnum, IsOptional } from 'class-validator';
+import { EnrollmentStatus } from '../userToCourse.entity';
 
 export enum AssignmentType {
 	COURSE = 'COURSE',
@@ -16,4 +17,12 @@ export class DeactivateUserAssignmentsDto {
 	@IsArray()
 	@IsEnum(AssignmentType, { each: true })
 	readonly assignmentTypes: AssignmentType[];
+
+	@ApiPropertyOptional({
+		enum: EnrollmentStatus,
+		description: 'Enrollment status reason when unlinking from a course',
+	})
+	@IsOptional()
+	@IsEnum(EnrollmentStatus)
+	readonly enrollmentStatus?: EnrollmentStatus;
 }

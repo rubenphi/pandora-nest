@@ -19,7 +19,7 @@ import { Invitation } from '../invitations/invitation.entity';
 import { InvitationsService } from '../invitations/invitations.service';
 import { InvitationScope } from '../invitations/invitation-scopes';
 import { Course } from '../courses/course.entity'; // Already imported
-import { UserToCourse } from './userToCourse.entity';
+import { EnrollmentStatus, UserToCourse } from './userToCourse.entity';
 import { QueryUserCoursesDto } from './dto/query-users-courses.dto';
 import { QueryUserGroupsDto } from './dto/query-users-group.dto';
 import { UserToGroup } from './userToGroup.entity';
@@ -626,6 +626,7 @@ export class UsersService {
 	async deactivateUserAssignments(
 		userId: number,
 		assignmentTypes: AssignmentType[],
+		enrollmentStatus?: EnrollmentStatus,
 	): Promise<void> {
 		if (assignmentTypes.includes(AssignmentType.COURSE)) {
 			const assignments: UserToCourse[] =
@@ -635,6 +636,7 @@ export class UsersService {
 			for await (const assignment of assignments) {
 				await this.userToCourseRepository.update(assignment.id, {
 					active: false,
+					...(enrollmentStatus ? { enrollmentStatus } : {}),
 				});
 			}
 		}
