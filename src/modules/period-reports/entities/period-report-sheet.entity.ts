@@ -63,6 +63,9 @@ export class PeriodReportSheet {
 	@Column({ type: 'varchar', nullable: true })
 	lockReason: string | null;
 
+	@Column({ type: 'simple-json', nullable: true })
+	personalCodes: Array<{ code: number; label: string }> | null;
+
 	@OneToMany(() => PeriodReportSheetStudent, (s) => s.sheet, { cascade: true })
 	students: PeriodReportSheetStudent[];
 

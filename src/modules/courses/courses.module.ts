@@ -14,6 +14,7 @@ import { CourseArea } from './course-area.entity';
 import { CourseAreaWeeklyHours } from './course-area-weekly-hours.entity';
 import { Sede } from '../sedes/sede.entity';
 import { CourseAccessModule } from 'src/common/authorization/course-access.module';
+import { EducationGradeLevel } from '../education-levels/education-grade-level.entity';
 
 @Module({
 	imports: [
@@ -28,6 +29,7 @@ import { CourseAccessModule } from 'src/common/authorization/course-access.modul
 			CourseAreaTeacher,
 			CourseArea,
 			CourseAreaWeeklyHours,
+			EducationGradeLevel,
 		]),
 		CourseAccessModule,
 	],

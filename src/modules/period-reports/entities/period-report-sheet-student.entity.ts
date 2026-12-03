@@ -33,6 +33,15 @@ export class PeriodReportSheetStudent {
 	@Column({ type: 'float', nullable: true })
 	sourceAverage: number | null;
 
+	@Column({ type: 'int', nullable: true })
+	judgmentCode: number | null;
+
+	@Column({ type: 'int', nullable: true })
+	judgmentCode2: number | null;
+
+	@Column({ type: 'float', nullable: true })
+	remedialGrade: number | null;
+
 	@Column({ type: 'boolean', default: false })
 	editedByCoordinator: boolean;
 

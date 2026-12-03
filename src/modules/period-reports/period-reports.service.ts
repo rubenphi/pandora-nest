@@ -1,3 +1,4 @@
+import { PDFDocument } from 'pdf-lib';
 import {
 	BadRequestException,
 	ForbiddenException,
@@ -8,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { existsSync, mkdirSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { jsPDF } from 'jspdf';
 import { getUploadsDir } from '../../common/utils/paths.util';
@@ -24,7 +25,8 @@ import {
 	shortPerformanceLabel,
 } from '../institutes/academic-config.util';
 import { Area } from '../areas/area.entity';
-import { UserToCourse } from '../users/userToCourse.entity';
+import { EducationGradeLevel } from '../education-levels/education-grade-level.entity';
+import { EnrollmentStatus, UserToCourse } from '../users/userToCourse.entity';
 import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
 import { CourseAreaWeeklyHours } from '../courses/course-area-weekly-hours.entity';
 import { GradesService } from '../grades/grades.service';
@@ -42,11 +44,21 @@ import {
 } from './entities/period-official-report.entity';
 import { PeriodReportAudit } from './entities/period-report-audit.entity';
 import { PeriodReportUnlockGrant } from './entities/period-report-unlock-grant.entity';
+import { ReportCodeBank, ReportCodeBankStatus, ReportCodeBankType } from './entities/report-code-bank.entity';
 import { SetPeriodDeadlineDto } from './dto/set-period-deadline.dto';
 import { SubmitPeriodReportSheetDto } from './dto/submit-period-report-sheet.dto';
 import { GeneratePeriodReportsDto } from './dto/generate-period-reports.dto';
 import { UnlockPeriodReportsDto } from './dto/unlock-period-reports.dto';
 import { UpdateSheetStudentDto } from './dto/update-sheet-student.dto';
+import { AnnualReportQueryDto } from './dto/annual-report-query.dto';
+import { PeriodSummaryQueryDto } from './dto/period-summary-query.dto';
+import { UpdateEnrollmentStatusDto } from './dto/update-enrollment-status.dto';
+import {
+	asignarPuestos,
+	calcularNotaFinalArea,
+	calcularPromedioGeneral,
+	round2,
+} from './annual-report.util';
 import { AttendanceService } from '../attendance/attendance.service';
 import {
   InstituteBrandingService,
@@ -118,6 +130,10 @@ export class PeriodReportsService {
 		private readonly courseAreaWeeklyHoursRepo: Repository<CourseAreaWeeklyHours>,
 		@InjectRepository(Area)
 		private readonly areaRepo: Repository<Area>,
+		@InjectRepository(EducationGradeLevel)
+		private readonly gradeLevelRepo: Repository<EducationGradeLevel>,
+		@InjectRepository(ReportCodeBank)
+		private readonly codeBankRepo: Repository<ReportCodeBank>,
 		@Inject(forwardRef(() => GradesService))
 		private readonly gradesService: GradesService,
 		private readonly invitationsService: InvitationsService,
@@ -149,6 +165,19 @@ export class PeriodReportsService {
 			.slice(0, 80) || 'item';
 	}
 
+	/** Ordena nombre y apellido según la preferencia del instituto (default: apellido primero). */
+	private formatPersonName(
+		person: { name?: string | null; lastName?: string | null } | null | undefined,
+		institute?: { nameOrder?: Institute['nameOrder'] } | null,
+	) {
+		const name = String(person?.name || '').trim();
+		const lastName = String(person?.lastName || '').trim();
+		const parts = institute?.nameOrder === 'name-first'
+			? [name, lastName]
+			: [lastName, name];
+		return parts.filter(Boolean).join(' ');
+	}
+
 	private async audit(action: string, user: User, data: Partial<PeriodReportAudit>) {
 		await this.auditRepo.save(
 			this.auditRepo.create({
@@ -164,7 +193,7 @@ export class PeriodReportsService {
 	private async getCourse(courseId: number, user: User) {
 		const course = await this.courseRepo.findOne({
 			where: { id: courseId },
-			relations: ['institute', 'sede'],
+			relations: ['institute', 'sede', 'educationGradeLevel', 'educationGradeLevel.educationLevel'],
 		});
 		if (!course) throw new NotFoundException('Course not found');
 		if (user?.rol !== Role.Admin && user?.institute?.id !== course.institute?.id) {
@@ -296,7 +325,12 @@ export class PeriodReportsService {
 		return enrollments.map((e) => e.user).filter(Boolean);
 	}
 
-	private async getMissingSubjectSnapshots(courseId: number, periodId: number, year: number) {
+	private async getMissingSubjectSnapshots(
+		courseId: number,
+		periodId: number,
+		year: number,
+		institute?: { nameOrder?: Institute['nameOrder'] } | null,
+	) {
 		const assignments = await this.courseAreaTeacherRepo.find({
 			where: { course: { id: courseId }, year, active: true },
 			relations: ['area', 'teacher'],
@@ -313,7 +347,7 @@ export class PeriodReportsService {
 				areaId: a.area.id,
 				areaName: a.area.name,
 				teacherId: a.teacher.id,
-				teacherName: `${a.teacher.name || ''} ${a.teacher.lastName || ''}`.trim() || a.teacher.email || `Docente ${a.teacher.id}`,
+				teacherName: this.formatPersonName(a.teacher, institute) || a.teacher.email || `Docente ${a.teacher.id}`,
 			}));
 		const seen = new Set<string>();
 		return missing.filter((m) => {
@@ -324,7 +358,11 @@ export class PeriodReportsService {
 		});
 	}
 
-	private async getCourseAreas(courseId: number, year: number) {
+	private async getCourseAreas(
+		courseId: number,
+		year: number,
+		institute?: { nameOrder?: Institute['nameOrder'] } | null,
+	) {
 		const assignments = await this.courseAreaTeacherRepo.find({
 			where: { course: { id: courseId }, year, active: true },
 			relations: ['area', 'teacher'],
@@ -333,7 +371,7 @@ export class PeriodReportsService {
 		return assignments
 			.filter((a) => a.area?.id)
 			.filter((a) => { if (seen.has(a.area.id)) return false; seen.add(a.area.id); return true; })
-			.map((a) => ({ id: a.area.id, name: a.area.name, teacherId: a.teacher?.id ?? null, teacherName: a.teacher ? `${a.teacher.name || ''} ${a.teacher.lastName || ''}`.trim() : null }));
+			.map((a) => ({ id: a.area.id, name: a.area.name, teacherId: a.teacher?.id ?? null, teacherName: a.teacher ? this.formatPersonName(a.teacher, institute) : null }));
 	}
 
 	private async getWeeklyHoursByArea(courseId: number, year: number): Promise<Map<number, number>> {
@@ -377,7 +415,7 @@ export class PeriodReportsService {
 		const hasOfficial = reports.some((r) => r.status === PeriodOfficialReportStatus.Generated);
 		const now = Date.now();
 		const deadlinePassed = deadline ? new Date(deadline.deadlineAt).getTime() < now : false;
-		const missingSubjectSnapshots = await this.getMissingSubjectSnapshots(courseId, periodId, year);
+		const missingSubjectSnapshots = await this.getMissingSubjectSnapshots(courseId, periodId, year, course.institute);
 		const pendingOfficialGeneration =
 			deadlinePassed && !hasOfficial && missingSubjectSnapshots.length === 0;
 		const unlock = await this.getActiveUnlock(user, course.institute.id, courseId, periodId, year);
@@ -410,6 +448,7 @@ export class PeriodReportsService {
 			courseId,
 			periodId,
 			year,
+			nameOrder: course.institute?.nameOrder ?? 'lastName-first',
 			areaId: areaId ?? null,
 			deadline: deadline?.deadlineAt ?? null,
 			deadlinePassed,
@@ -428,8 +467,14 @@ export class PeriodReportsService {
 						submittedBy: sheet.submittedBy ? { id: sheet.submittedBy.id, name: sheet.submittedBy.name } : null,
 						students: sheet.students.map((s) => ({
 							studentId: s.student?.id,
+							name: s.student?.name || '',
+							lastName: s.student?.lastName || '',
+							studentName: this.formatPersonName(s.student, course.institute),
 							reportedAverage: s.reportedAverage,
 							sourceAverage: s.sourceAverage,
+							judgmentCode: s.judgmentCode ?? null,
+							judgmentCode2: s.judgmentCode2 ?? null,
+							remedialGrade: s.remedialGrade ?? null,
 							editedByCoordinator: s.editedByCoordinator,
 							coordinatorEditedAt: s.coordinatorEditedAt,
 						})),
@@ -444,17 +489,24 @@ export class PeriodReportsService {
 				submittedBy: sh.submittedBy ? { id: sh.submittedBy.id, name: sh.submittedBy.name } : null,
 				students: (sh.students || []).map((st) => ({
 					studentId: st.student?.id,
+					name: st.student?.name || '',
+					lastName: st.student?.lastName || '',
 					studentName: st.student
-						? `${st.student.name || ''} ${st.student.lastName || ''}`.trim()
+						? this.formatPersonName(st.student, course.institute)
 						: `Estudiante ${st.student?.id}`,
 					reportedAverage: st.reportedAverage,
+					judgmentCode: st.judgmentCode ?? null,
+					judgmentCode2: st.judgmentCode2 ?? null,
+					remedialGrade: st.remedialGrade ?? null,
 					editedByCoordinator: st.editedByCoordinator,
 				})),
 			})),
 			reports: reports.map((r) => ({
 				id: r.id,
 				studentId: r.student?.id,
-				studentName: r.student ? `${r.student.name || ''} ${r.student.lastName || ''}`.trim() : undefined,
+				name: r.student?.name || '',
+				lastName: r.student?.lastName || '',
+				studentName: r.student ? this.formatPersonName(r.student, course.institute) : undefined,
 				status: r.status,
 				generatedAt: r.generatedAt,
 				fileName: r.fileName,
@@ -511,6 +563,15 @@ export class PeriodReportsService {
 
 		const currentAverages = await this.computeAverages(dto.courseId, dto.periodId, dto.year, dto.areaId);
 		const students = await this.getStudentsForCourse(dto.courseId, dto.year);
+		const existingCodes = new Map<number, number | null>(
+			(sheet.students || []).map((s) => [Number(s.student?.id), s.judgmentCode ?? null]),
+		);
+		const existingCodes2 = new Map<number, number | null>(
+			(sheet.students || []).map((s) => [Number(s.student?.id), s.judgmentCode2 ?? null]),
+		);
+		const existingRemedial = new Map<number, number | null>(
+			(sheet.students || []).map((s) => [Number(s.student?.id), s.remedialGrade ?? null]),
+		);
 		const byId = new Map((dto.students || []).map((s) => [Number(s.studentId), s]));
 		await this.sheetStudentRepo.delete({ sheet: { id: sheet.id } as any });
 		const rows: PeriodReportSheetStudent[] = [];
@@ -526,12 +587,27 @@ export class PeriodReportsService {
 					? currentAverages.get(student.id)
 					: null;
 			const reportedAverage = hasIncoming ? incoming.reportedAverage : sourceAverage;
+			const judgmentCode =
+				incoming?.judgmentCode !== undefined
+					? incoming.judgmentCode
+					: (existingCodes.get(student.id) ?? null);
+			const judgmentCode2 =
+				incoming?.judgmentCode2 !== undefined
+					? incoming.judgmentCode2
+					: (existingCodes2.get(student.id) ?? null);
+			const remedialGrade =
+				incoming?.remedialGrade !== undefined
+					? incoming.remedialGrade
+					: (existingRemedial.get(student.id) ?? null);
 			rows.push(
 				this.sheetStudentRepo.create({
 					sheet,
 					student,
 					reportedAverage: reportedAverage == null ? null : Number(reportedAverage),
 					sourceAverage: sourceAverage == null ? null : Number(sourceAverage),
+					judgmentCode: judgmentCode == null ? null : Number(judgmentCode),
+					judgmentCode2: judgmentCode2 == null ? null : Number(judgmentCode2),
+					remedialGrade: remedialGrade == null ? null : Number(remedialGrade),
 				}),
 			);
 		}
@@ -563,7 +639,7 @@ export class PeriodReportsService {
 	}
 
 	async updateSheetStudent(sheetId: number, studentId: number, dto: UpdateSheetStudentDto, user: User) {
-		if (!this.isStaff(user)) throw new ForbiddenException('Solo coordinación/admin puede editar snapshot');
+		if (!this.isStaff(user)) throw new ForbiddenException('Solo coordinación/admin puede editar la planilla');
 		const sheet = await this.sheetRepo.findOne({
 			where: { id: sheetId },
 			relations: ['course', 'course.institute', 'period', 'students', 'students.student'],
@@ -572,7 +648,18 @@ export class PeriodReportsService {
 		if (user.rol !== Role.Admin && user.institute?.id !== sheet.course.institute.id) throw new ForbiddenException('No autorizado');
 		const row = sheet.students.find((s) => s.student?.id === Number(studentId));
 		if (!row) throw new NotFoundException('Student not found in sheet');
-		row.reportedAverage = dto.reportedAverage == null ? null : Number(dto.reportedAverage);
+		if (dto.reportedAverage !== undefined) {
+			row.reportedAverage = dto.reportedAverage == null ? null : Number(dto.reportedAverage);
+		}
+		if (dto.judgmentCode !== undefined) {
+			row.judgmentCode = dto.judgmentCode == null ? null : Number(dto.judgmentCode);
+		}
+		if (dto.judgmentCode2 !== undefined) {
+			row.judgmentCode2 = dto.judgmentCode2 == null ? null : Number(dto.judgmentCode2);
+		}
+		if (dto.remedialGrade !== undefined) {
+			row.remedialGrade = dto.remedialGrade == null ? null : Number(dto.remedialGrade);
+		}
 		row.editedByCoordinator = true;
 		row.coordinatorEditedBy = user;
 		row.coordinatorEditedAt = new Date();
@@ -584,7 +671,7 @@ export class PeriodReportsService {
 			year: sheet.year,
 			studentId,
 			targetId: `sheet:${sheet.id}`,
-			detail: String(row.reportedAverage),
+			detail: JSON.stringify({ reportedAverage: row.reportedAverage, judgmentCode: row.judgmentCode }),
 		});
 		const official = await this.reportRepo.findOne({
 			where: {
@@ -761,6 +848,8 @@ export class PeriodReportsService {
 		lateCount: number | null;
 		generatedAt: Date;
 		place?: number | null;
+		placeInGrade?: number | null;
+		placeInInstitution?: number | null;
 		totalStudents?: number | null;
 		branding?: BrandingResponse;
 		academicConfig?: AcademicConfig | null;
@@ -1043,15 +1132,20 @@ export class PeriodReportsService {
 		const metricaY = y + 2.5;
 		doc.setFillColor(...superficie);
 		doc.roundedRect(m, metricaY, contentW, 16, 2.5, 2.5, 'F');
-		const metricaW = contentW / 3;
 		const valorPromedio = report.generalAverage == null ? '-' : Number(report.generalAverage).toFixed(2);
-		const valorPuesto = report.place ? `${report.place}°` : '-';
+		const valorPuestoCurso = report.place ? `${report.place}°` : '-';
+		const valorPuestoGrado = report.placeInGrade ? `${report.placeInGrade}°` : '-';
+		const valorPuestoInst = report.placeInInstitution ? `${report.placeInInstitution}°` : '-';
 		const valorTardanzas = report.lateCount == null ? '-' : String(report.lateCount);
-		[
+		const metricas = [
 			{ etiqueta: 'PROMEDIO GENERAL', valor: valorPromedio },
-			{ etiqueta: 'PUESTO EN EL GRADO', valor: valorPuesto },
+			{ etiqueta: 'PUESTO CURSO', valor: valorPuestoCurso },
+			{ etiqueta: 'PUESTO GRADO', valor: valorPuestoGrado },
+			{ etiqueta: 'PUESTO INSTITUCIÓN', valor: valorPuestoInst },
 			{ etiqueta: 'LLEGADAS TARDE', valor: valorTardanzas },
-		].forEach ((metrica, i) => {
+		];
+		const metricaW = contentW / metricas.length;
+		metricas.forEach((metrica, i) => {
 			const cx = m + metricaW * (i + 0.5);
 			if (i > 0) {
 				doc.setDrawColor(...linea);
@@ -1171,7 +1265,7 @@ export class PeriodReportsService {
 		const period = await this.getPeriod(dto.periodId, user);
 		if (!internal && !this.canManageOfficial(user)) throw new ForbiddenException('No autorizado para generar informes oficiales');
 
-		const areas = await this.getCourseAreas(dto.courseId, dto.year);
+		const areas = await this.getCourseAreas(dto.courseId, dto.year, course.institute);
 		const weeklyHoursByArea = await this.getWeeklyHoursByArea(dto.courseId, dto.year);
 		const sheets = await this.sheetRepo.find({
 			where: { course: { id: dto.courseId }, period: { id: dto.periodId }, year: dto.year },
@@ -1185,7 +1279,7 @@ export class PeriodReportsService {
 
 		if (!internal && missingSubjectSnapshots.length > 0 && !dto.allowMissingSnapshots) {
 			throw new BadRequestException({
-				message: 'Faltan snapshots de asignaturas para generar el informe oficial',
+				message: 'Faltan planillas de asignaturas para generar el informe oficial',
 				code: 'MISSING_SUBJECT_SNAPSHOTS',
 				missingSubjectSnapshots,
 			});
@@ -1267,6 +1361,78 @@ export class PeriodReportsService {
 			.sort((a, b) => Number(generalAverageByStudent.get(b.id)) - Number(generalAverageByStudent.get(a.id)));
 		const placeByStudent = new Map(rankedStudents.map((st, index) => [st.id, index + 1]));
 
+		// Puestos por grado e institución: solo si todos los cursos del alcance tienen snapshots completos.
+		const allInstituteCourses = await this.courseRepo.find({
+			where: { institute: { id: course.institute?.id } },
+			relations: ['educationGradeLevel'],
+			order: { name: 'ASC' },
+		});
+		const missingSnapshotByCourse = new Map<number, boolean>();
+		for (const c of allInstituteCourses) {
+			const missing = await this.getMissingSubjectSnapshots(c.id, dto.periodId, dto.year, course.institute);
+			missingSnapshotByCourse.set(c.id, missing.length > 0);
+		}
+		const institutionRankAvailable = ![...missingSnapshotByCourse.values()].some(Boolean);
+		const gradeLevelId = course.educationGradeLevel?.id ?? null;
+		const coursesInGrade = gradeLevelId
+			? allInstituteCourses.filter((c) => c.educationGradeLevel?.id === gradeLevelId)
+			: [course];
+		const gradeRankAvailable = !coursesInGrade.some((c) => missingSnapshotByCourse.get(c.id));
+
+		const computePeriodRankeables = async (courseList: any[]) => {
+			const rankeables: Array<{ studentId: number; promedio: number }> = [];
+			for (const c of courseList) {
+				if (c.id === dto.courseId) {
+					for (const st of allStudents) {
+						const p = generalAverageByStudent.get(st.id);
+						if (p != null) rankeables.push({ studentId: st.id, promedio: Number(p) });
+					}
+					continue;
+				}
+				const cAreas = await this.getCourseAreas(c.id, dto.year, course.institute);
+				const cEnrollments = await this.userToCourseRepo.find({
+					where: { course: { id: c.id }, year: dto.year, rol: 'student' },
+					relations: ['user'],
+				});
+				const cSheets = await this.sheetRepo.find({
+					where: { course: { id: c.id }, period: { id: dto.periodId }, year: dto.year },
+					relations: ['area', 'students', 'students.student'],
+				});
+				const snap = new Map<string, number | null>();
+				for (const sh of cSheets) {
+					if (!sh.area) continue;
+					for (const row of sh.students || []) {
+						const value = row.reportedAverage ?? row.sourceAverage;
+						snap.set(`${sh.area.id}:${row.student?.id}`, value == null || !Number.isFinite(Number(value)) ? null : Number(value));
+					}
+				}
+				for (const enr of cEnrollments) {
+					if (enr.enrollmentStatus === EnrollmentStatus.RETIRADO) continue;
+					if (!enr.active && enr.enrollmentStatus !== EnrollmentStatus.DESERTOR) continue;
+					const st = enr.user;
+					if (!st) continue;
+					const areaResults = cAreas.map((area) => ({
+						areaId: area.id,
+						finalGrade: (() => {
+							const g = snap.get(`${area.id}:${st.id}`);
+							return g == null || !Number.isFinite(Number(g)) ? null : round2(Number(g));
+						})(),
+						missingPeriodIds: snap.get(`${area.id}:${st.id}`) == null ? [dto.periodId] : [],
+					}));
+					const { promedio } = calcularPromedioGeneral(areaResults);
+					if (promedio != null) rankeables.push({ studentId: st.id, promedio });
+				}
+			}
+			return rankeables;
+		};
+
+		const placeInGradeByStudent = gradeRankAvailable
+			? asignarPuestos(await computePeriodRankeables(coursesInGrade))
+			: new Map<number, number>();
+		const placeInInstitutionByStudent = institutionRankAvailable
+			? asignarPuestos(await computePeriodRankeables(allInstituteCourses))
+			: new Map<number, number>();
+
 		// La asistencia real por clase es la fuente base de Fall y LLEGADAS TARDE.
 		// Si no hay sesiones de clase se dejan los campos vacíos: no se inventan datos.
 		const attendanceSummary = await this.attendanceService.getPeriodSummary(
@@ -1308,7 +1474,7 @@ export class PeriodReportsService {
 				courseName: course.name,
 				periodName: period.name,
 				year: dto.year,
-				studentName: `${student.name || ''} ${student.lastName || ''}`.trim() || `Estudiante ${student.id}`,
+				studentName: this.formatPersonName(student, course.institute) || `Estudiante ${student.id}`,
 				studentDocument: (student as any).document || (student as any).documento || null,
 				studentDocumentType: (student as any).documentType || null,
 				studentCode: (student as any).code || null,
@@ -1320,6 +1486,8 @@ export class PeriodReportsService {
 					: null,
 				generatedAt: new Date(),
 				place: placeByStudent.get(student.id) ?? null,
+				placeInGrade: placeInGradeByStudent.get(student.id) ?? null,
+				placeInInstitution: placeInInstitutionByStudent.get(student.id) ?? null,
 				totalStudents: allStudents.length,
 				branding,
 				academicConfig: course.institute?.academicConfig,
@@ -1388,7 +1556,7 @@ export class PeriodReportsService {
 		}
 		if (status.missingSubjectSnapshots?.length) {
 			throw new BadRequestException({
-				message: 'Faltan snapshots de asignaturas para cerrar el periodo',
+				message: 'Faltan planillas de asignaturas para cerrar el periodo',
 				code: 'MISSING_SUBJECT_SNAPSHOTS',
 				missingSubjectSnapshots: status.missingSubjectSnapshots,
 			});
@@ -1402,6 +1570,774 @@ export class PeriodReportsService {
 			user,
 			true,
 		);
+	}
+
+	/**
+	 * Plan 03: consolidado anual por institución (o por curso) con promedios finales
+	 * por asignatura, promedio general, puesto por curso/institución e inasistencias.
+	 * No genera el PDF: entrega los datos para que el frontend renderice PDF y Excel.
+	 */
+	async getAnnualReport(dto: AnnualReportQueryDto, user: User) {
+		const instituteId = dto.instituteId ?? user?.institute?.id;
+		if (!instituteId) throw new BadRequestException('No se pudo resolver la institución');
+		if (user?.rol !== Role.Admin && user?.institute?.id !== instituteId) {
+			throw new ForbiddenException('No autorizado para esta institución');
+		}
+
+		const institute = await this.instituteRepo.findOne({ where: { id: instituteId } });
+		if (!institute) throw new NotFoundException('Institute not found');
+
+		const nivelesDesempeno = getPerformanceLevels(institute.academicConfig, dto.year);
+		const escalaDesempeno = PERFORMANCE_LEVEL_KEYS.map((key) => {
+			const nivel = nivelesDesempeno[key];
+			return {
+				key,
+				label: nivel.label,
+				shortLabel: shortPerformanceLabel(nivel, key),
+				color: nivel.color,
+				min: nivel.min,
+				max: nivel.max,
+			};
+		});
+
+		const periods = await this.periodRepo.find({
+			where: { institute: { id: instituteId }, exist: true },
+			order: { id: 'ASC' },
+		});
+		if (!periods.length) throw new BadRequestException('La institución no tiene periodos configurados');
+
+		const courseWhere: any = { institute: { id: instituteId } };
+		if (dto.gradeLevelId) courseWhere.educationGradeLevel = { id: dto.gradeLevelId };
+		const courses = dto.courseId
+			? [await this.getCourse(dto.courseId, user)]
+			: await this.courseRepo.find({
+					where: courseWhere,
+					relations: ['sede', 'institute', 'educationGradeLevel', 'educationGradeLevel.educationLevel'],
+					order: { name: 'ASC' },
+				});
+
+		const periodIds = periods.map((p) => p.id);
+		const students: any[] = [];
+		const missingGrades: any[] = [];
+		let retiredCount = 0;
+		let dropoutCount = 0;
+		let graduatedCount = 0;
+
+		for (const course of courses) {
+			const areas = await this.getCourseAreas(course.id, dto.year, course.institute);
+			const weeklyHoursByArea = await this.getWeeklyHoursByArea(course.id, dto.year);
+			const enrollments = await this.userToCourseRepo.find({
+				where: { course: { id: course.id }, year: dto.year, rol: 'student' },
+				relations: ['user'],
+			});
+
+			const sheets = await this.sheetRepo.find({
+				where: {
+					course: { id: course.id },
+					period: { id: In(periodIds) },
+					year: dto.year,
+				},
+				relations: ['period', 'area', 'students', 'students.student'],
+			});
+			const snapshotByAreaPeriod = new Map<string, number | null>();
+			for (const sheet of sheets) {
+				if (!sheet.period || !sheet.area) continue;
+				for (const row of sheet.students || []) {
+					const value = row.reportedAverage ?? row.sourceAverage;
+					snapshotByAreaPeriod.set(
+						`${sheet.period.id}:${sheet.area.id}:${row.student?.id}`,
+						value == null || !Number.isFinite(Number(value)) ? null : Number(value),
+					);
+				}
+			}
+
+			const attendanceByPeriod = new Map<
+				number,
+				{ hasLessonSessions: boolean; byStudent: Map<number, any> }
+			>();
+			for (const period of periods) {
+				const summary = await this.attendanceService.getPeriodSummary(
+					course.id,
+					period.id,
+					dto.year,
+					user,
+				);
+				attendanceByPeriod.set(period.id, {
+					hasLessonSessions: summary.hasLessonSessions,
+					byStudent: new Map(summary.students.map((s) => [s.studentId, s])),
+				});
+			}
+
+			for (const enrollment of enrollments) {
+				if (enrollment.enrollmentStatus === EnrollmentStatus.RETIRADO) {
+					retiredCount += 1;
+					continue;
+				}
+				// active = false se migró como RETIRADO; solo se incluye si fue marcado DESERTOR.
+				if (!enrollment.active && enrollment.enrollmentStatus !== EnrollmentStatus.DESERTOR) {
+					retiredCount += 1;
+					continue;
+				}
+				if (enrollment.enrollmentStatus === EnrollmentStatus.DESERTOR) dropoutCount += 1;
+				if (enrollment.enrollmentStatus === EnrollmentStatus.EGRESADO) graduatedCount += 1;
+
+				const student = enrollment.user;
+				if (!student) continue;
+
+				const fallasPorArea: Record<number, number> = {};
+				let llegadasTarde = 0;
+				let sinSesiones = true;
+				for (const period of periods) {
+					const attendance = attendanceByPeriod.get(period.id);
+					if (!attendance?.hasLessonSessions) continue;
+					sinSesiones = false;
+					const row = attendance.byStudent.get(student.id);
+					if (!row) continue;
+					for (const [areaId, cantidad] of Object.entries(row.fallByArea || {})) {
+						const key = Number(areaId);
+						fallasPorArea[key] = (fallasPorArea[key] || 0) + Number(cantidad);
+					}
+					llegadasTarde += Number(row.lateCount || 0);
+				}
+				const totalFallas = Object.values(fallasPorArea).reduce((sum, n) => sum + n, 0);
+
+				// Nota final por área = media de los 4 periodos del snapshot vigente.
+				const areaResultsConNotas = areas.map((area) => {
+					const resultado = calcularNotaFinalArea({
+						areaId: area.id,
+						areaName: area.name,
+						periods: periods.map((period) => ({
+							periodId: period.id,
+							grade:
+								snapshotByAreaPeriod.get(`${period.id}:${area.id}:${student.id}`) ?? null,
+						})),
+					});
+					const desempeno = resolvePerformanceLevel(
+						resultado.finalGrade,
+						institute.academicConfig,
+						dto.year,
+					);
+					return {
+						...resultado,
+						teacherName: area.teacherName ?? null,
+						weeklyHours: weeklyHoursByArea.get(area.id) ?? null,
+						fall: sinSesiones ? null : fallasPorArea[area.id] ?? 0,
+						desempeno: desempeno
+							? {
+									key: desempeno.key,
+									label: desempeno.label,
+									shortLabel: desempeno.shortLabel,
+									color: desempeno.color,
+								}
+							: null,
+					};
+				});
+				const { promedio, missingAreaIds } = calcularPromedioGeneral(areaResultsConNotas);
+
+				for (const area of areaResultsConNotas) {
+					for (const periodId of area.missingPeriodIds) {
+						const period = periods.find((p) => p.id === periodId);
+						missingGrades.push({
+							studentId: student.id,
+							name: student.name || '',
+							lastName: student.lastName || '',
+							studentName: this.formatPersonName(student, course.institute),
+							courseId: course.id,
+							courseName: course.name,
+							areaId: area.areaId,
+							areaName: area.areaName,
+							periodId,
+							periodName: period?.name ?? `Periodo ${periodId}`,
+						});
+					}
+				}
+
+				const avisos = [
+					enrollment.enrollmentStatus === EnrollmentStatus.DESERTOR ? 'Desertor' : null,
+					enrollment.enrollmentStatus === EnrollmentStatus.EGRESADO ? 'Egresado' : null,
+					missingAreaIds.length ? 'Notas incompletas' : null,
+					sinSesiones ? 'Sin sesiones de clase registradas' : null,
+				].filter(Boolean);
+
+				students.push({
+					studentId: student.id,
+					// `nombre` se conserva por compatibilidad; el frontend usa name/lastName
+					// para aplicar el orden configurado por el instituto.
+					nombre: this.formatPersonName(student, course.institute) || student.email,
+					name: student.name || '',
+					lastName: student.lastName || '',
+					codigo: student.code ?? null,
+					document: student.document ?? null,
+					documentType: student.documentType ?? null,
+					cursoId: course.id,
+					curso: course.name,
+					sede: course.sede?.name ?? null,
+					enrollmentStatus: enrollment.enrollmentStatus,
+					areas: areaResultsConNotas,
+					promedio,
+					inasistencias: {
+						fallas: sinSesiones ? null : totalFallas,
+						llegadasTarde: sinSesiones ? null : llegadasTarde,
+						total: sinSesiones ? null : totalFallas + llegadasTarde,
+					},
+					aviso: avisos.join(' · ') || null,
+					puestoCurso: null,
+					puestoGrado: null,
+					puestoInstitucion: null,
+				});
+			}
+		}
+
+		const allInstituteCourses = await this.courseRepo.find({
+			where: { institute: { id: instituteId } },
+			relations: ['educationGradeLevel'],
+			order: { name: 'ASC' },
+		});
+		const missingSnapshotCourses: any[] = [];
+		const missingByGradeLevel = new Map<number, any[]>();
+		for (const c of allInstituteCourses) {
+			let courseMissing = false;
+			for (const period of periods) {
+				const missing = await this.getMissingSubjectSnapshots(c.id, period.id, dto.year, institute);
+				if (missing.length) {
+					courseMissing = true;
+					missingSnapshotCourses.push({
+						courseId: c.id,
+						courseName: c.name,
+						periodId: period.id,
+						periodName: period.name,
+						missing: missing.map((m) => ({ areaId: m.areaId, areaName: m.areaName })),
+					});
+				}
+			}
+			if (courseMissing && c.educationGradeLevel?.id) {
+				const arr = missingByGradeLevel.get(c.educationGradeLevel.id) || [];
+				arr.push({ courseId: c.id, courseName: c.name });
+				missingByGradeLevel.set(c.educationGradeLevel.id, arr);
+			}
+		}
+
+		const institutionRankAvailable = missingSnapshotCourses.length === 0;
+		const loadedCourseIds = new Set(courses.map((c) => c.id));
+		const extraRankeables: Array<{ studentId: number; promedio: number; cursoId: number; gradeLevelId: number | null }> = [];
+		for (const c of allInstituteCourses) {
+			if (loadedCourseIds.has(c.id)) continue;
+			const glId = c.educationGradeLevel?.id ?? null;
+			const gradeAvailable = glId ? !missingByGradeLevel.has(glId) : false;
+			if (!institutionRankAvailable && !gradeAvailable) continue;
+			const areas = await this.getCourseAreas(c.id, dto.year, institute);
+			const enrollments = await this.userToCourseRepo.find({
+				where: { course: { id: c.id }, year: dto.year, rol: 'student' },
+				relations: ['user'],
+			});
+			const sheets = await this.sheetRepo.find({
+				where: { course: { id: c.id }, period: { id: In(periodIds) }, year: dto.year },
+				relations: ['period', 'area', 'students', 'students.student'],
+			});
+			const snapshotByAreaPeriod = new Map<string, number | null>();
+			for (const sheet of sheets) {
+				if (!sheet.period || !sheet.area) continue;
+				for (const row of sheet.students || []) {
+					const value = row.reportedAverage ?? row.sourceAverage;
+					snapshotByAreaPeriod.set(
+						`${sheet.period.id}:${sheet.area.id}:${row.student?.id}`,
+						value == null || !Number.isFinite(Number(value)) ? null : Number(value),
+					);
+				}
+			}
+			for (const enrollment of enrollments) {
+				if (enrollment.enrollmentStatus === EnrollmentStatus.RETIRADO) continue;
+				if (!enrollment.active && enrollment.enrollmentStatus !== EnrollmentStatus.DESERTOR) continue;
+				const student = enrollment.user;
+				if (!student) continue;
+				const areaResults = areas.map((area) =>
+					calcularNotaFinalArea({
+						areaId: area.id,
+						areaName: area.name,
+						periods: periods.map((period) => ({
+							periodId: period.id,
+							grade: snapshotByAreaPeriod.get(`${period.id}:${area.id}:${student.id}`) ?? null,
+						})),
+					}),
+				);
+				const { promedio } = calcularPromedioGeneral(areaResults);
+				if (promedio !== null) {
+					extraRankeables.push({ studentId: student.id, promedio, cursoId: c.id, gradeLevelId: glId });
+				}
+			}
+		}
+
+		const rankeables = [
+			...students
+				.filter((s) => s.promedio !== null)
+				.map((s) => ({
+					studentId: s.studentId,
+					promedio: s.promedio as number,
+					cursoId: s.cursoId,
+					gradeLevelId: courses.find((c) => c.id === s.cursoId)?.educationGradeLevel?.id ?? null,
+				})),
+			...extraRankeables,
+		];
+		const puestosInstitucion = institutionRankAvailable ? asignarPuestos(rankeables) : new Map<number, number>();
+
+		const gradeLevelIds = [...new Set(
+			allInstituteCourses.map((c) => c.educationGradeLevel?.id).filter((id): id is number => !!id),
+		)];
+		const puestosPorGrado = new Map<number, Map<number, number>>();
+		const gradeRankAvailability: Record<number, boolean> = {};
+		for (const glId of gradeLevelIds) {
+			const available = !missingByGradeLevel.has(glId);
+			gradeRankAvailability[glId] = available;
+			puestosPorGrado.set(
+				glId,
+				available ? asignarPuestos(rankeables.filter((r) => r.gradeLevelId === glId)) : new Map<number, number>(),
+			);
+		}
+
+		for (const curso of courses) {
+			const puestosCurso = asignarPuestos(rankeables.filter((s) => s.cursoId === curso.id));
+			const glId = curso.educationGradeLevel?.id ?? null;
+			const puestosGrado = glId ? puestosPorGrado.get(glId) : undefined;
+			for (const estudiante of students.filter((s) => s.cursoId === curso.id)) {
+				estudiante.puestoCurso = puestosCurso.get(estudiante.studentId) ?? null;
+				estudiante.puestoGrado = glId && gradeRankAvailability[glId] ? (puestosGrado?.get(estudiante.studentId) ?? null) : null;
+				estudiante.puestoInstitucion = puestosInstitucion.get(estudiante.studentId) ?? null;
+			}
+		}
+
+		await this.audit('ANNUAL_REPORT_CONSULTED', user, {
+			instituteId,
+			courseId: dto.courseId ?? null,
+			year: dto.year,
+			targetId: `annual:${instituteId}:${dto.year}`,
+			detail: `${students.length} estudiantes; ${missingGrades.length} notas faltantes`,
+		});
+
+		return {
+			institute: { id: institute.id, name: institute.name, nameOrder: institute.nameOrder },
+			year: dto.year,
+			periods: periods.map((p) => ({ id: p.id, name: p.name })),
+			courses: courses.map((c) => ({
+				id: c.id,
+				name: c.name,
+				sede: c.sede?.name ?? null,
+				gradeLevelId: c.educationGradeLevel?.id ?? null,
+				gradeLevelName: c.educationGradeLevel?.name ?? null,
+				educationLevelName: c.educationGradeLevel?.educationLevel?.name ?? null,
+			})),
+			performanceScale: escalaDesempeno,
+			rankAvailability: {
+				institution: institutionRankAvailable,
+				reason: institutionRankAvailable
+					? null
+					: 'Faltan planillas de otros cursos; el puesto institucional no se calcula.',
+				missingCourses: missingSnapshotCourses,
+				byGradeLevel: Object.fromEntries(
+					gradeLevelIds.map((glId) => [
+						String(glId),
+						{
+							available: !!gradeRankAvailability[glId],
+							missingCourses: missingByGradeLevel.get(glId) || [],
+						},
+					]),
+				),
+			},
+			students,
+			missingGrades,
+			totals: {
+				students: students.length,
+				retired: retiredCount,
+				dropouts: dropoutCount,
+				graduated: graduatedCount,
+				incomplete: new Set(missingGrades.map((m) => m.studentId)).size,
+			},
+		};
+	}
+
+	/** Plan 03: marca matriculado/retirado/desertor para el reporte anual. */
+	async updateEnrollmentStatus(dto: UpdateEnrollmentStatusDto, user: User) {
+		const course = await this.getCourse(dto.courseId, user);
+		const enrollment = await this.userToCourseRepo.findOne({
+			where: {
+				course: { id: dto.courseId },
+				user: { id: dto.studentId },
+				year: dto.year,
+			},
+			relations: ['user'],
+		});
+		if (!enrollment) throw new NotFoundException('Matrícula no encontrada');
+
+		enrollment.enrollmentStatus = dto.status;
+		enrollment.active = dto.status !== EnrollmentStatus.RETIRADO;
+		await this.userToCourseRepo.save(enrollment);
+
+		await this.audit('ENROLLMENT_STATUS_UPDATED', user, {
+			instituteId: course.institute?.id,
+			courseId: dto.courseId,
+			year: dto.year,
+			studentId: dto.studentId,
+			targetId: `enrollment:${enrollment.id}`,
+			detail: dto.status,
+		});
+
+		return {
+			id: enrollment.id,
+			studentId: dto.studentId,
+			courseId: dto.courseId,
+			year: dto.year,
+			status: enrollment.enrollmentStatus,
+			active: enrollment.active,
+		};
+	}
+
+	/**
+	 * Consolidado por periodo para la vista de informes: promedios, puestos,
+	 * inasistencias y disponibilidad de puesto institucional.
+	 */
+	async getPeriodSummaryReport(dto: PeriodSummaryQueryDto, user: User) {
+		const instituteId = dto.instituteId ?? user?.institute?.id;
+		if (!instituteId) throw new BadRequestException('No se pudo resolver la institución');
+		if (user?.rol !== Role.Admin && user?.institute?.id !== instituteId) {
+			throw new ForbiddenException('No autorizado para esta institución');
+		}
+
+		const [institute, period] = await Promise.all([
+			this.instituteRepo.findOne({ where: { id: instituteId } }),
+			this.getPeriod(dto.periodId, user),
+		]);
+		if (!institute) throw new NotFoundException('Institute not found');
+
+		const nivelesDesempeno = getPerformanceLevels(institute.academicConfig, dto.year);
+		const escalaDesempeno = PERFORMANCE_LEVEL_KEYS.map((key) => {
+			const nivel = nivelesDesempeno[key];
+			return {
+				key,
+				label: nivel.label,
+				shortLabel: shortPerformanceLabel(nivel, key),
+				color: nivel.color,
+				min: nivel.min,
+				max: nivel.max,
+			};
+		});
+
+		const courseWhere: any = { institute: { id: instituteId } };
+		if (dto.gradeLevelId) courseWhere.educationGradeLevel = { id: dto.gradeLevelId };
+		const allCourses = dto.courseId
+			? [await this.getCourse(dto.courseId, user)]
+			: await this.courseRepo.find({
+					where: courseWhere,
+					relations: ['sede', 'institute', 'educationGradeLevel', 'educationGradeLevel.educationLevel'],
+					order: { name: 'ASC' },
+				});
+
+		// Para puesto institucional se consideran todos los cursos del instituto (o del grado filtrado),
+		// no solo el curso seleccionado. Si hay filtro de curso, cargamos los demás solo para ranking.
+		const rankingCourses = dto.courseId
+			? await this.courseRepo.find({
+					where: dto.gradeLevelId
+						? { institute: { id: instituteId }, educationGradeLevel: { id: dto.gradeLevelId } }
+						: { institute: { id: instituteId } },
+					relations: ['sede', 'institute', 'educationGradeLevel', 'educationGradeLevel.educationLevel'],
+					order: { name: 'ASC' },
+				})
+			: allCourses;
+
+		const students: any[] = [];
+		const missingGrades: any[] = [];
+		let retiredCount = 0;
+		let dropoutCount = 0;
+		let graduatedCount = 0;
+		const missingSnapshotCourses: any[] = [];
+
+		const buildCourseStudents = async (course: any, forRankingOnly: boolean) => {
+			const missingSubjectSnapshots = await this.getMissingSubjectSnapshots(course.id, dto.periodId, dto.year, course.institute);
+			if (missingSubjectSnapshots.length > 0) {
+				missingSnapshotCourses.push({
+					courseId: course.id,
+					courseName: course.name,
+					gradeLevelId: course.educationGradeLevel?.id ?? null,
+					missing: missingSubjectSnapshots.map((m) => ({ areaId: m.areaId, areaName: m.areaName })),
+				});
+			}
+
+			const areas = await this.getCourseAreas(course.id, dto.year, course.institute);
+			const weeklyHoursByArea = await this.getWeeklyHoursByArea(course.id, dto.year);
+			const enrollments = await this.userToCourseRepo.find({
+				where: { course: { id: course.id }, year: dto.year, rol: 'student' },
+				relations: ['user'],
+			});
+
+			const sheets = await this.sheetRepo.find({
+				where: { course: { id: course.id }, period: { id: dto.periodId }, year: dto.year },
+				relations: ['period', 'area', 'students', 'students.student'],
+			});
+			const snapshotByArea = new Map<string, number | null>();
+			for (const sheet of sheets) {
+				if (!sheet.area) continue;
+				for (const row of sheet.students || []) {
+					const value = row.reportedAverage ?? row.sourceAverage;
+					snapshotByArea.set(
+						`${sheet.area.id}:${row.student?.id}`,
+						value == null || !Number.isFinite(Number(value)) ? null : Number(value),
+					);
+				}
+			}
+
+			const attendance = await this.attendanceService.getPeriodSummary(course.id, dto.periodId, dto.year, user);
+			const attendanceByStudent = new Map(attendance.students.map((s) => [s.studentId, s]));
+			const sinSesiones = !attendance.hasLessonSessions;
+
+			for (const enrollment of enrollments) {
+				if (enrollment.enrollmentStatus === EnrollmentStatus.RETIRADO) {
+					if (!forRankingOnly) retiredCount += 1;
+					continue;
+				}
+				if (!enrollment.active && enrollment.enrollmentStatus !== EnrollmentStatus.DESERTOR) {
+					if (!forRankingOnly) retiredCount += 1;
+					continue;
+				}
+				if (!forRankingOnly) {
+					if (enrollment.enrollmentStatus === EnrollmentStatus.DESERTOR) dropoutCount += 1;
+					if (enrollment.enrollmentStatus === EnrollmentStatus.EGRESADO) graduatedCount += 1;
+				}
+
+				const student = enrollment.user;
+				if (!student) continue;
+				const rowAttendance = attendanceByStudent.get(student.id);
+				const fallasPorArea = rowAttendance?.fallByArea || {};
+				const totalFallas = sinSesiones ? null : Object.values(fallasPorArea).reduce((sum, n) => sum + Number(n || 0), 0);
+				const llegadasTarde = sinSesiones ? null : Number(rowAttendance?.lateCount || 0);
+
+				const areaResults = areas.map((area) => {
+					const grade = snapshotByArea.get(`${area.id}:${student.id}`) ?? null;
+					const missing = grade == null || !Number.isFinite(Number(grade));
+					const finalGrade = missing ? null : round2(Number(grade));
+					const desempeno = resolvePerformanceLevel(finalGrade, institute.academicConfig, dto.year);
+					return {
+						areaId: area.id,
+						areaName: area.name,
+						finalGrade,
+						missingPeriodIds: missing ? [dto.periodId] : [],
+						teacherName: area.teacherName ?? null,
+						weeklyHours: weeklyHoursByArea.get(area.id) ?? null,
+						fall: sinSesiones ? null : Number(fallasPorArea[area.id] || 0),
+						desempeno: desempeno
+							? { key: desempeno.key, label: desempeno.label, shortLabel: desempeno.shortLabel, color: desempeno.color }
+							: null,
+					};
+				});
+				const { promedio, missingAreaIds } = calcularPromedioGeneral(areaResults);
+
+				if (!forRankingOnly) {
+					for (const area of areaResults) {
+						for (const periodId of area.missingPeriodIds) {
+							missingGrades.push({
+								studentId: student.id,
+								name: student.name || '',
+								lastName: student.lastName || '',
+								studentName: this.formatPersonName(student, course.institute),
+								courseId: course.id,
+								courseName: course.name,
+								areaId: area.areaId,
+								areaName: area.areaName,
+								periodId,
+								periodName: period?.name ?? `Periodo ${periodId}`,
+							});
+						}
+					}
+				}
+
+				const avisos = [
+					enrollment.enrollmentStatus === EnrollmentStatus.DESERTOR ? 'Desertor' : null,
+					enrollment.enrollmentStatus === EnrollmentStatus.EGRESADO ? 'Egresado' : null,
+					missingAreaIds.length ? 'Notas incompletas' : null,
+					sinSesiones ? 'Sin sesiones de clase registradas' : null,
+				].filter(Boolean);
+
+				students.push({
+					studentId: student.id,
+					nombre: this.formatPersonName(student, course.institute) || student.email,
+					name: student.name || '',
+					lastName: student.lastName || '',
+					codigo: student.code ?? null,
+					document: student.document ?? null,
+					documentType: student.documentType ?? null,
+					cursoId: course.id,
+					curso: course.name,
+					sede: course.sede?.name ?? null,
+					enrollmentStatus: enrollment.enrollmentStatus,
+					areas: forRankingOnly ? undefined : areaResults,
+					promedio,
+					inasistencias: {
+						fallas: totalFallas,
+						llegadasTarde,
+						total: sinSesiones ? null : Number(totalFallas || 0) + Number(llegadasTarde || 0),
+					},
+					aviso: avisos.join(' · ') || null,
+					puestoCurso: null,
+					puestoGrado: null,
+					puestoInstitucion: null,
+					_rankingOnly: forRankingOnly,
+				});
+			}
+		};
+
+		const rankingCourseIds = new Set(rankingCourses.map((c) => c.id));
+		for (const course of rankingCourses) {
+			const inSelected = allCourses.some((c) => c.id === course.id);
+			await buildCourseStudents(course, !inSelected);
+		}
+		// Si el curso seleccionado no estaba en rankingCourses (no debería pasar), cargarlo.
+		for (const course of allCourses) {
+			if (!rankingCourseIds.has(course.id)) await buildCourseStudents(course, false);
+		}
+
+		const courseGradeLevel = new Map(rankingCourses.map((c) => [c.id, c.educationGradeLevel?.id ?? null]));
+		const rankeables = students
+			.filter((s) => s.promedio !== null)
+			.map((s) => ({
+				studentId: s.studentId,
+				promedio: s.promedio as number,
+				cursoId: s.cursoId,
+				gradeLevelId: courseGradeLevel.get(s.cursoId) ?? null,
+			}));
+		const institutionRankAvailable = missingSnapshotCourses.length === 0;
+		const puestosInstitucion = institutionRankAvailable ? asignarPuestos(rankeables) : new Map<number, number>();
+
+		const gradeLevelIds = [...new Set(rankeables.map((r) => r.gradeLevelId).filter((id): id is number => !!id))];
+		const missingByGradeLevel = new Map<number, any[]>();
+		for (const m of missingSnapshotCourses) {
+			if (!m.gradeLevelId) continue;
+			const arr = missingByGradeLevel.get(m.gradeLevelId) || [];
+			arr.push({ courseId: m.courseId, courseName: m.courseName });
+			missingByGradeLevel.set(m.gradeLevelId, arr);
+		}
+		const puestosPorGrado = new Map<number, Map<number, number>>();
+		const gradeRankAvailability: Record<number, boolean> = {};
+		for (const glId of gradeLevelIds) {
+			const available = !missingByGradeLevel.has(glId);
+			gradeRankAvailability[glId] = available;
+			puestosPorGrado.set(
+				glId,
+				available ? asignarPuestos(rankeables.filter((r) => r.gradeLevelId === glId)) : new Map<number, number>(),
+			);
+		}
+
+		for (const course of rankingCourses) {
+			const puestosCurso = asignarPuestos(rankeables.filter((s) => s.cursoId === course.id));
+			const glId = course.educationGradeLevel?.id ?? null;
+			const puestosGrado = glId ? puestosPorGrado.get(glId) : undefined;
+			for (const estudiante of students.filter((s) => s.cursoId === course.id)) {
+				estudiante.puestoCurso = puestosCurso.get(estudiante.studentId) ?? null;
+				estudiante.puestoGrado = glId && gradeRankAvailability[glId] ? (puestosGrado?.get(estudiante.studentId) ?? null) : null;
+				estudiante.puestoInstitucion = puestosInstitucion.get(estudiante.studentId) ?? null;
+			}
+		}
+
+		const visibleStudents = students.filter((s) => !s._rankingOnly).map(({ _rankingOnly, ...rest }) => rest);
+
+		await this.audit('PERIOD_SUMMARY_CONSULTED', user, {
+			instituteId,
+			courseId: dto.courseId ?? null,
+			periodId: dto.periodId,
+			year: dto.year,
+			targetId: `period-summary:${instituteId}:${dto.periodId}:${dto.year}`,
+			detail: `${visibleStudents.length} estudiantes; institución rank ${institutionRankAvailable ? 'disponible' : 'no disponible'}`,
+		});
+
+		return {
+			institute: { id: institute.id, name: institute.name, nameOrder: institute.nameOrder },
+			year: dto.year,
+			period: { id: period.id, name: period.name },
+			courses: allCourses.map((c) => ({
+				id: c.id,
+				name: c.name,
+				sede: c.sede?.name ?? null,
+				gradeLevelId: c.educationGradeLevel?.id ?? null,
+				gradeLevelName: c.educationGradeLevel?.name ?? null,
+				educationLevelName: c.educationGradeLevel?.educationLevel?.name ?? null,
+			})),
+			performanceScale: escalaDesempeno,
+			students: visibleStudents,
+			missingGrades,
+			rankAvailability: {
+				course: true,
+				institution: institutionRankAvailable,
+				reason: institutionRankAvailable
+					? null
+					: `Faltan planillas en ${missingSnapshotCourses.length} curso(s) para calcular el puesto institucional.`,
+				missingCourses: missingSnapshotCourses,
+				byGradeLevel: Object.fromEntries(
+					gradeLevelIds.map((glId) => [
+						String(glId),
+						{
+							available: !!gradeRankAvailability[glId],
+							missingCourses: missingByGradeLevel.get(glId) || [],
+						},
+					]),
+				),
+			},
+			totals: {
+				students: visibleStudents.length,
+				retired: retiredCount,
+				dropouts: dropoutCount,
+				graduated: graduatedCount,
+				incomplete: new Set(missingGrades.map((m) => m.studentId)).size,
+			},
+		};
+	}
+
+	/** Descarga todos los boletines oficiales generados del curso/periodo en un solo PDF. */
+	async downloadAllPeriodReports(courseId: number, periodId: number, year: number, user: User) {
+		const course = await this.getCourse(courseId, user);
+		const period = await this.getPeriod(periodId, user);
+		const reports = await this.reportRepo.find({
+			where: {
+				course: { id: courseId },
+				period: { id: periodId },
+				year,
+				status: PeriodOfficialReportStatus.Generated,
+			},
+			relations: ['student'],
+			order: { student: { lastName: 'ASC', name: 'ASC' } },
+		});
+		if (!reports.length) {
+			throw new NotFoundException('No hay boletines oficiales generados para este curso y periodo.');
+		}
+
+		const merged = await PDFDocument.create();
+		let anexados = 0;
+		for (const report of reports) {
+			const abs = join(getUploadsDir(), report.filePath);
+			if (!existsSync(abs)) continue;
+			const bytes = readFileSync(abs);
+			try {
+				const src = await PDFDocument.load(bytes);
+				const pages = await merged.copyPages(src, src.getPageIndices());
+				pages.forEach((p) => merged.addPage(p));
+				anexados += 1;
+			} catch {
+				// Omitir PDF corrupto/ilegible; el resto del archivo sigue siendo útil.
+			}
+		}
+		if (!anexados) throw new NotFoundException('No se pudieron leer los boletines generados.');
+
+		const buffer = Buffer.from(await merged.save());
+		const slug = String(course.name || `curso-${courseId}`)
+			.normalize('NFD')
+			.replace(/[\u0300-\u036f]/g, '')
+			.replace(/[^a-zA-Z0-9-]+/g, '_')
+			.replace(/^_|_$/g, '');
+		const fileName = `Boletines_${slug}_${period.name}_${year}.pdf`;
+		await this.audit('PERIOD_REPORTS_DOWNLOAD_ALL', user, {
+			instituteId: course.institute?.id,
+			courseId,
+			periodId,
+			year,
+			targetId: `course:${courseId}:period:${periodId}:${year}`,
+			detail: `${anexados} boletines`,
+		});
+		return { buffer, fileName };
 	}
 
 	async listReports(courseId: number, periodId: number, year: number, user: User) {
@@ -1471,5 +2407,223 @@ export class PeriodReportsService {
 			targetId: `attendance-session:${data.sessionId}`,
 			detail: data.detail,
 		});
+	}
+
+	private defaultPersonalCodes() {
+		return [
+			{ code: 1, label: 'Alcanzó un desempeño superior en los logros propuestos.' },
+			{ code: 2, label: 'Alcanzó un desempeño alto en los logros propuestos.' },
+			{ code: 3, label: 'Alcanzó un desempeño básico en los logros propuestos.' },
+			{ code: 4, label: 'Presentó dificultades, pero logró superar los logros con actividades de apoyo.' },
+			{ code: 5, label: 'Presentó dificultades en el alcance de los logros propuestos.' },
+			{ code: 6, label: 'No alcanzó los logros propuestos a pesar de las actividades de apoyo.' },
+			{ code: 7, label: 'No alcanzó los logros por inasistencia.' },
+			{ code: 8, label: 'No se presentó a las actividades de evaluación/nivelación.' },
+			...Array.from({ length: 12 }, (_, i) => ({ code: i + 9, label: '' })),
+		];
+	}
+
+	private normalizeCodeItems(codes: any, min = 1, max = 20) {
+		const list = Array.isArray(codes) ? codes : [];
+		const byCode = new Map<number, string>();
+		for (const item of list) {
+			const code = Number(item?.code);
+			if (!Number.isFinite(code) || code < min || code > max) continue;
+			byCode.set(Math.trunc(code), String(item?.label ?? '').trim());
+		}
+		const out: Array<{ code: number; label: string }> = [];
+		for (let code = min; code <= max; code++) out.push({ code, label: byCode.get(code) ?? '' });
+		return out;
+	}
+
+	private codeRangeForBank(type: ReportCodeBankType) {
+		return type === 'AREA' ? { min: 21, max: 220 } : { min: 221, max: 420 };
+	}
+
+	private async assertCodeBankAccess(user: User, instituteId: number) {
+		if (!this.isStaff(user) && user?.rol !== Role.Teacher) throw new ForbiddenException('No autorizado');
+		if (user?.rol !== Role.Admin && user?.institute?.id !== instituteId) throw new ForbiddenException('No autorizado');
+	}
+
+	async getReportCodeBanks(user: User, query: { instituteId: number; year: number; type?: ReportCodeBankType; areaId?: number; educationGradeLevelId?: number }) {
+		await this.assertCodeBankAccess(user, Number(query.instituteId));
+		const where: any = { institute: { id: Number(query.instituteId) }, year: Number(query.year) };
+		if (query.type) where.type = query.type;
+		if (query.areaId) where.area = { id: Number(query.areaId) };
+		if (query.educationGradeLevelId) where.educationGradeLevel = { id: Number(query.educationGradeLevelId) };
+		const banks = await this.codeBankRepo.find({
+			where,
+			relations: ['area', 'educationGradeLevel', 'createdBy', 'closedBy'],
+			order: { type: 'ASC', id: 'DESC' },
+		});
+		return banks.map((b) => ({
+			id: b.id,
+			year: b.year,
+			type: b.type,
+			status: b.status,
+			areaId: b.area?.id ?? null,
+			areaName: b.area?.name ?? null,
+			educationGradeLevelId: b.educationGradeLevel?.id ?? null,
+			educationGradeLevelName: b.educationGradeLevel?.name ?? null,
+			codes: this.normalizeCodeItems(b.codes, this.codeRangeForBank(b.type as ReportCodeBankType).min, this.codeRangeForBank(b.type as ReportCodeBankType).max),
+			closedAt: b.closedAt,
+			editableUntil: b.editableUntil,
+			closedBy: b.closedBy ? this.formatPersonName(b.closedBy) : null,
+			createdBy: b.createdBy ? this.formatPersonName(b.createdBy) : null,
+			updatedAt: b.updatedAt,
+		}));
+	}
+
+	async upsertReportCodeBank(user: User, dto: any) {
+		const instituteId = Number(dto.instituteId);
+		await this.assertCodeBankAccess(user, instituteId);
+		const type = String(dto.type || '').toUpperCase() as ReportCodeBankType;
+		if (!['AREA', 'GENERAL'].includes(type)) throw new BadRequestException('Tipo de banco inválido');
+		const year = Number(dto.year);
+		const gradeLevelId = Number(dto.educationGradeLevelId);
+		if (!year || !gradeLevelId) throw new BadRequestException('Año y grado son obligatorios');
+		const grade = await this.gradeLevelRepo.findOne({ where: { id: gradeLevelId } as any });
+		if (!grade) throw new NotFoundException('Grado no encontrado');
+		let area: Area | null = null;
+		if (type === 'AREA') {
+			const areaId = Number(dto.areaId);
+			if (!areaId) throw new BadRequestException('El banco de área requiere areaId');
+			area = await this.areaRepo.findOne({ where: { id: areaId } as any });
+			if (!area) throw new NotFoundException('Área no encontrada');
+		}
+
+		let bank: ReportCodeBank | null = null;
+		if (dto.id) {
+			bank = await this.codeBankRepo.findOne({ where: { id: Number(dto.id) }, relations: ['institute', 'area', 'educationGradeLevel'] });
+			if (!bank) throw new NotFoundException('Banco no encontrado');
+		} else {
+			bank = await this.codeBankRepo.findOne({
+				where: {
+					institute: { id: instituteId } as any,
+					year,
+					type,
+					area: type === 'AREA' ? ({ id: area.id } as any) : null,
+					educationGradeLevel: { id: gradeLevelId } as any,
+				} as any,
+				relations: ['institute', 'area', 'educationGradeLevel'],
+			});
+		}
+
+		const editableUntil = dto.editableUntil ? new Date(dto.editableUntil) : (bank?.editableUntil ?? null);
+		const isPastDeadline = !!editableUntil && new Date() > editableUntil;
+		if (bank && (bank.status === 'CLOSED' || isPastDeadline)) {
+			const hasAuth = !!dto.authCode;
+			if (!hasAuth) throw new ForbiddenException('El banco está cerrado o la fecha de edición venció. Se requiere autorización para editarlo.');
+			await this.invitationsService.consumeOrFail({
+				code: String(dto.authCode),
+				scope: 'code_bank_edit' as any,
+				instituteId,
+			} as any, user);
+		}
+
+		if (!bank) {
+			bank = this.codeBankRepo.create({
+				institute: { id: instituteId } as any,
+				year,
+				type,
+				area: type === 'AREA' ? area : null,
+				educationGradeLevel: { id: gradeLevelId } as any,
+				status: 'OPEN',
+				createdBy: user,
+				codes: this.normalizeCodeItems(dto.codes, this.codeRangeForBank(type).min, this.codeRangeForBank(type).max),
+				editableUntil: editableUntil || null,
+			});
+		} else {
+			bank.codes = this.normalizeCodeItems(dto.codes ?? bank.codes, this.codeRangeForBank(type).min, this.codeRangeForBank(type).max);
+			if (dto.editableUntil !== undefined) bank.editableUntil = dto.editableUntil ? new Date(dto.editableUntil) : null;
+		}
+
+		const saved = await this.codeBankRepo.save(bank);
+		await this.audit('CODE_BANK_UPSERTED', user, {
+			instituteId,
+			targetId: `code-bank:${saved.id}`,
+			detail: `${type}:${year}:grade:${gradeLevelId}${area ? `:area:${area.id}` : ''}`,
+		});
+		return { id: saved.id, status: saved.status };
+	}
+
+	async closeReportCodeBank(user: User, dto: any) {
+		if (!this.isStaff(user)) throw new ForbiddenException('Solo coordinación/admin puede cerrar bancos de códigos');
+		const bank = await this.codeBankRepo.findOne({ where: { id: Number(dto.id) }, relations: ['institute'] });
+		if (!bank) throw new NotFoundException('Banco no encontrado');
+		if (user.rol !== Role.Admin && user.institute?.id !== bank.institute.id) throw new ForbiddenException('No autorizado');
+		bank.status = 'CLOSED';
+		bank.closedAt = new Date();
+		bank.closedBy = user;
+		await this.codeBankRepo.save(bank);
+		await this.audit('CODE_BANK_CLOSED', user, { instituteId: bank.institute.id, targetId: `code-bank:${bank.id}` });
+		return { id: bank.id, status: bank.status };
+	}
+
+	async copyReportCodeBank(user: User, dto: any) {
+		await this.assertCodeBankAccess(user, Number(dto.instituteId));
+		const source = await this.codeBankRepo.findOne({
+			where: { id: Number(dto.sourceId) },
+			relations: ['institute', 'area', 'educationGradeLevel'],
+		});
+		if (!source) throw new NotFoundException('Banco origen no encontrado');
+		const targetYear = Number(dto.targetYear);
+		if (!targetYear) throw new BadRequestException('targetYear es obligatorio');
+		const existing = await this.codeBankRepo.findOne({
+			where: {
+				institute: { id: source.institute.id } as any,
+				year: targetYear,
+				type: source.type,
+				area: source.area ? ({ id: source.area.id } as any) : null,
+				educationGradeLevel: source.educationGradeLevel ? ({ id: source.educationGradeLevel.id } as any) : null,
+			} as any,
+		});
+		if (existing) throw new BadRequestException('Ya existe un banco para ese año/alcance');
+		const copy = this.codeBankRepo.create({
+			institute: source.institute,
+			year: targetYear,
+			type: source.type,
+			area: source.area,
+			educationGradeLevel: source.educationGradeLevel,
+			status: 'OPEN',
+			createdBy: user,
+			codes: this.normalizeCodeItems(source.codes, this.codeRangeForBank(source.type as ReportCodeBankType).min, this.codeRangeForBank(source.type as ReportCodeBankType).max),
+		});
+		const saved = await this.codeBankRepo.save(copy);
+		await this.audit('CODE_BANK_COPIED', user, {
+			instituteId: source.institute.id,
+			targetId: `code-bank:${saved.id}`,
+			detail: `from:${source.id}:toYear:${targetYear}`,
+		});
+		return { id: saved.id, status: saved.status };
+	}
+
+	async getSheetPersonalCodes(user: User, sheetId: number) {
+		const sheet = await this.sheetRepo.findOne({
+			where: { id: Number(sheetId) },
+			relations: ['course', 'course.institute'],
+		});
+		if (!sheet) throw new NotFoundException('Planilla no encontrada');
+		if (user?.rol !== Role.Admin && user?.institute?.id !== sheet.course.institute.id) throw new ForbiddenException('No autorizado');
+		return { sheetId: sheet.id, codes: this.normalizeCodeItems(sheet.personalCodes || this.defaultPersonalCodes(), 1, 20) };
+	}
+
+	async saveSheetPersonalCodes(user: User, sheetId: number, dto: any) {
+		const sheet = await this.sheetRepo.findOne({
+			where: { id: Number(sheetId) },
+			relations: ['course', 'course.institute'],
+		});
+		if (!sheet) throw new NotFoundException('Planilla no encontrada');
+		if (user?.rol !== Role.Admin && user?.institute?.id !== sheet.course.institute.id) throw new ForbiddenException('No autorizado');
+		sheet.personalCodes = this.normalizeCodeItems(dto.codes, 1, 20);
+		await this.sheetRepo.save(sheet);
+		await this.audit('SHEET_PERSONAL_CODES_SAVED', user, {
+			instituteId: sheet.course.institute.id,
+			courseId: sheet.course.id,
+			periodId: (sheet as any).period?.id ?? null,
+			year: sheet.year,
+			targetId: `sheet:${sheet.id}`,
+		});
+		return { sheetId: sheet.id, codes: sheet.personalCodes };
 	}
 }

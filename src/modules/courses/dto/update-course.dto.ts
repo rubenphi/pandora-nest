@@ -24,6 +24,14 @@ export class UpdateCourseDto {
 	@IsInt()
 	readonly sedeId: number;
 	@ApiProperty({
+		description: 'Education grade level id (grado académico)',
+		required: false,
+	})
+	@IsOptional()
+	@Type(() => Number)
+	@IsInt()
+	readonly educationGradeLevelId?: number;
+	@ApiProperty({
 		description: 'Indicates if the course is active or "deleted"',
 	})
 	@IsOptional()

@@ -156,6 +156,9 @@ export class Institute {
 	academicConfig?: AcademicConfig | null;
 	@Column({ type: 'simple-json', nullable: true })
 	brandingConfig?: BrandingConfig | null;
+	/** Orden en que se muestran juntos el nombre y el apellido de las personas. */
+	@Column({ type: 'varchar', length: 16, default: 'lastName-first' })
+	nameOrder: 'name-first' | 'lastName-first';
 	@Column({ nullable: false })
 	exist: boolean;
 	@CreateDateColumn()

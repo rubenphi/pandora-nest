@@ -94,6 +94,7 @@ export class InstitutesService {
 		if (instituteDto.name !== undefined) updateData.name = instituteDto.name;
 		if (instituteDto.exist !== undefined) updateData.exist = instituteDto.exist;
 		if (instituteDto.academicConfig !== undefined) updateData.academicConfig = instituteDto.academicConfig;
+		if (instituteDto.nameOrder !== undefined) updateData.nameOrder = instituteDto.nameOrder;
 
 		const institute: Institute = await this.instituteRepository.preload(updateData);
 		if (!institute) {

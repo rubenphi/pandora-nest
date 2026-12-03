@@ -34,6 +34,7 @@ import { CourseArea } from './course-area.entity'; // New import
 import { CourseAreaWeeklyHours } from './course-area-weekly-hours.entity';
 import { CourseAccessService } from 'src/common/authorization/course-access.service';
 import { Sede } from '../sedes/sede.entity';
+import { EducationGradeLevel } from '../education-levels/education-grade-level.entity';
 
 @Injectable()
 export class CoursesService {
@@ -58,6 +59,8 @@ export class CoursesService {
 		private readonly courseAreaRepository: Repository<CourseArea>,
 		@InjectRepository(CourseAreaWeeklyHours)
 		private readonly courseAreaWeeklyHoursRepository: Repository<CourseAreaWeeklyHours>,
+		@InjectRepository(EducationGradeLevel)
+		private readonly educationGradeLevelRepository: Repository<EducationGradeLevel>,
 		private readonly courseAccessService: CourseAccessService,
 	) {}
 
@@ -75,6 +78,19 @@ export class CoursesService {
 				'Debe indicar el año lectivo de la intensidad horaria semanal',
 			);
 		}
+	}
+
+	private async getEducationGradeLevelOrFail(
+		educationGradeLevelId: number,
+	): Promise<EducationGradeLevel> {
+		const gradeLevel = await this.educationGradeLevelRepository.findOne({
+			where: { id: educationGradeLevelId, exist: true },
+			relations: ['educationLevel'],
+		});
+		if (!gradeLevel) {
+			throw new NotFoundException('Education grade level not found');
+		}
+		return gradeLevel;
 	}
 
 	private async setWeeklyHours(
@@ -412,6 +428,14 @@ export class CoursesService {
 	}
 
 	async getCourses(queryCourse: QueryCourseDto, user: User): Promise<Course[]> {
+		const relations = [
+			'institute',
+			'sede',
+			'educationGradeLevel',
+			'educationGradeLevel.educationLevel',
+			'courseAreas',
+			'courseAreas.area',
+		];
 		if (queryCourse) {
 			const where: any = {
 				institute: {
@@ -424,19 +448,26 @@ export class CoursesService {
 			if (queryCourse.name) where.name = queryCourse.name;
 			if (queryCourse.exist !== undefined) where.exist = queryCourse.exist;
 			if (queryCourse.sedeId !== undefined) where.sede = { id: queryCourse.sedeId };
+			if (queryCourse.educationGradeLevelId !== undefined)
+				where.educationGradeLevel = { id: queryCourse.educationGradeLevelId };
 			return await this.courseRepository.find({
 				where,
-				relations: ['institute', 'sede', 'courseAreas', 'courseAreas.area'],
+				relations,
 			});
 		} else {
-			return await this.courseRepository.find({ relations: ['institute', 'sede', 'courseAreas', 'courseAreas.area'] });
+			return await this.courseRepository.find({ relations });
 		}
 	}
 	async getCourse(id: number, user: User): Promise<Course> {
 		const course: Course = await this.courseRepository
 			.findOneOrFail({
 				where: { id },
-				relations: ['institute', 'sede'],
+				relations: [
+					'institute',
+					'sede',
+					'educationGradeLevel',
+					'educationGradeLevel.educationLevel',
+				],
 			})
 			.catch(() => {
 				throw new NotFoundException('Course not found');
@@ -462,18 +493,34 @@ export class CoursesService {
 				throw new NotFoundException('Institute not found');
 			});
 
-		const sede: Sede = await this.sedeRepository.findOne({
-			where: { id: courseDto.sedeId },
-			relations: ['institute'],
-		});
+		let sede: Sede | null = null;
+		if (courseDto.sedeId !== undefined && courseDto.sedeId !== null) {
+			sede = await this.sedeRepository.findOne({
+				where: { id: courseDto.sedeId },
+				relations: ['institute'],
+			});
+			if (!sede) {
+				throw new NotFoundException('Sede not found');
+			}
+			if (sede.institute?.id !== institute.id) {
+				throw new BadRequestException(
+					'The sede does not belong to the selected institute',
+				);
+			}
+		} else {
+			sede = await this.sedeRepository.findOne({
+				where: { institute: { id: institute.id }, exist: true },
+				relations: ['institute'],
+				order: { id: 'ASC' },
+			});
+		}
 		if (!sede) {
-			throw new NotFoundException('Sede not found');
+			throw new BadRequestException('The institute must have at least one sede');
 		}
-		if (sede.institute?.id !== institute.id) {
-			throw new BadRequestException(
-				'The sede does not belong to the selected institute',
-			);
-		}
+
+		const educationGradeLevel = await this.getEducationGradeLevelOrFail(
+			courseDto.educationGradeLevelId,
+		);
 
 		const trimmedName = courseDto.name ? courseDto.name.trim() : '';
 		if (!trimmedName) {
@@ -484,6 +531,8 @@ export class CoursesService {
 		const existingCourse = await this.courseRepository
 			.createQueryBuilder('course')
 			.leftJoin('course.sede', 'sede')
+			.leftJoinAndSelect('course.educationGradeLevel', 'educationGradeLevel')
+			.leftJoinAndSelect('educationGradeLevel.educationLevel', 'educationLevel')
 			.where('sede.id = :sedeId', {
 				sedeId: sede.id,
 			})
@@ -495,6 +544,7 @@ export class CoursesService {
 		if (existingCourse) {
 			if (!existingCourse.exist && courseDto.exist) {
 				existingCourse.exist = true;
+				existingCourse.educationGradeLevel = educationGradeLevel;
 				return await this.courseRepository.save(existingCourse);
 			}
 			return existingCourse;
@@ -504,6 +554,7 @@ export class CoursesService {
 			name: trimmedName,
 			institute,
 			sede,
+			educationGradeLevel,
 			exist: courseDto.exist,
 		});
 		return await this.courseRepository.save(course);
@@ -516,7 +567,12 @@ export class CoursesService {
 		const course: Course = await this.courseRepository
 			.findOneOrFail({
 				where: { id },
-				relations: ['institute', 'sede'],
+				relations: [
+					'institute',
+					'sede',
+					'educationGradeLevel',
+					'educationGradeLevel.educationLevel',
+				],
 			})
 			.catch(() => {
 				throw new NotFoundException(
@@ -569,6 +625,11 @@ export class CoursesService {
 		}
 		if (courseDto.name !== undefined) course.name = courseDto.name;
 		if (courseDto.exist !== undefined) course.exist = courseDto.exist;
+		if (courseDto.educationGradeLevelId !== undefined) {
+			course.educationGradeLevel = await this.getEducationGradeLevelOrFail(
+				courseDto.educationGradeLevelId,
+			);
+		}
 		course.institute = institute;
 		course.sede = sede;
 

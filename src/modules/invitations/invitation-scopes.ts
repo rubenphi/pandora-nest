@@ -10,6 +10,7 @@ export enum InvitationScope {
   GroupJoin = 'group_join',
   InstituteReassign = 'institute_reassign',
   GradesReportUnlock = 'grades_report_unlock',
+  CodeBankEdit = 'code_bank_edit',
 }
 
 export interface InvitationScopeDefinition {
@@ -63,6 +64,11 @@ export const INVITATION_SCOPE_DEFINITIONS: Record<
   },
   [InvitationScope.GradesReportUnlock]: {
     label: 'Desbloqueo de notas y reportes',
+    allowedRoles: STAFF,
+    validityHours: 2,
+  },
+  [InvitationScope.CodeBankEdit]: {
+    label: 'Edición de banco de códigos cerrado',
     allowedRoles: STAFF,
     validityHours: 2,
   },

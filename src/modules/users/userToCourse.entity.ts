@@ -13,6 +13,14 @@ import { Area } from '../areas/area.entity';
 import { User } from './user.entity';
 import { Institute } from '../institutes/institute.entity';
 
+/** Estado de matrícula del estudiante en un curso/año (plan 03). */
+export enum EnrollmentStatus {
+	MATRICULADO = 'MATRICULADO',
+	RETIRADO = 'RETIRADO',
+	DESERTOR = 'DESERTOR',
+	EGRESADO = 'EGRESADO',
+}
+
 @Entity()
 export class UserToCourse {
 	@PrimaryGeneratedColumn('increment')
@@ -23,6 +31,13 @@ export class UserToCourse {
 	rol: string;
 	@Column({ default: true })
 	active: boolean;
+
+	@Column({
+		type: 'simple-enum',
+		enum: EnrollmentStatus,
+		default: EnrollmentStatus.MATRICULADO,
+	})
+	enrollmentStatus: EnrollmentStatus;
 	@ManyToOne(() => Course, (course) => course.users)
 	@JoinColumn({ name: 'courseId' })
 	course: Course;

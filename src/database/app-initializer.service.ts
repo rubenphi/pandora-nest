@@ -144,6 +144,139 @@ export class AppInitializerService implements OnApplicationBootstrap {
 		} catch (error) {
 			this.logger.warn('No se pudo normalizar el rol directorCurso:', error);
 		}
+
+		// Debe ir antes de cualquier consulta a user_to_course con la entidad:
+		// las bases existentes no ejecutan migraciones al arrancar.
+		try {
+			await this.ensureEnrollmentStatusColumn();
+		} catch (error) {
+			this.logger.warn('No se pudo verificar la columna user_to_course.enrollmentStatus:', error);
+		}
+
+		try {
+			await this.ensurePeriodReportSheetStudentJudgmentCode();
+		} catch (error) {
+			this.logger.warn('No se pudo verificar la columna period_report_sheet_student.judgmentCode:', error);
+		}
+
+		try {
+			await this.ensurePeriodReportSheetStudentRemedialGrade();
+		} catch (error) {
+			this.logger.warn('No se pudo verificar la columna period_report_sheet_student.remedialGrade:', error);
+		}
+
+		try {
+			await this.ensureReportCodeBanks();
+		} catch (error) {
+			this.logger.warn('No se pudo verificar bancos de códigos de reportes:', error);
+		}
+	}
+
+	/**
+	 * Plan 03: garantiza `enrollmentStatus` en bases existentes y migra todo
+	 * registro inactivo a RETIRADO. Idempotente: no sobrescribe estados ya marcados.
+	 */
+	private async ensureEnrollmentStatusColumn() {
+		const queryRunner = this.dataSource.createQueryRunner();
+		await queryRunner.connect();
+		try {
+			const table = await queryRunner.getTable('user_to_course');
+			if (!table) return;
+
+			if (!table.findColumnByName('enrollmentStatus')) {
+				const esPostgres = this.dataSource.options.type === 'postgres';
+				await queryRunner.query(
+					`ALTER TABLE "user_to_course" ADD COLUMN "enrollmentStatus" varchar(20) NOT NULL DEFAULT 'MATRICULADO'`,
+				);
+				this.logger.log('Columna user_to_course.enrollmentStatus agregada.');
+				await queryRunner.query(
+					`UPDATE "user_to_course" SET "enrollmentStatus" = 'RETIRADO' WHERE "active" = ${esPostgres ? 'false' : '0'}`,
+				);
+			}
+		} finally {
+			await queryRunner.release();
+		}
+	}
+
+	private async ensurePeriodReportSheetStudentJudgmentCode() {
+		const queryRunner = this.dataSource.createQueryRunner();
+		await queryRunner.connect();
+		try {
+			const table = await queryRunner.getTable('period_report_sheet_student');
+			if (!table) return;
+			if (!table.findColumnByName('judgmentCode')) {
+				await queryRunner.query(
+					`ALTER TABLE "period_report_sheet_student" ADD COLUMN "judgmentCode" integer`,
+				);
+				this.logger.log('Columna period_report_sheet_student.judgmentCode agregada.');
+			}
+			if (!table.findColumnByName('judgmentCode2')) {
+				await queryRunner.query(
+					`ALTER TABLE "period_report_sheet_student" ADD COLUMN "judgmentCode2" integer`,
+				);
+				this.logger.log('Columna period_report_sheet_student.judgmentCode2 agregada.');
+			}
+		} finally {
+			await queryRunner.release();
+		}
+	}
+
+	private async ensurePeriodReportSheetStudentRemedialGrade() {
+		const queryRunner = this.dataSource.createQueryRunner();
+		await queryRunner.connect();
+		try {
+			const table = await queryRunner.getTable('period_report_sheet_student');
+			if (!table) return;
+			if (!table.findColumnByName('remedialGrade')) {
+				await queryRunner.query(
+					`ALTER TABLE "period_report_sheet_student" ADD COLUMN "remedialGrade" float`,
+				);
+				this.logger.log('Columna period_report_sheet_student.remedialGrade agregada.');
+			}
+		} finally {
+			await queryRunner.release();
+		}
+	}
+
+	private async ensureReportCodeBanks() {
+		const queryRunner = this.dataSource.createQueryRunner();
+		await queryRunner.connect();
+		try {
+			const sheetTable = await queryRunner.getTable('period_report_sheet');
+			if (sheetTable && !sheetTable.findColumnByName('personalCodes')) {
+				await queryRunner.query(`ALTER TABLE "period_report_sheet" ADD COLUMN "personalCodes" text`);
+				this.logger.log('Columna period_report_sheet.personalCodes agregada.');
+			}
+
+			const has = await queryRunner.getTable('report_code_bank');
+			if (!has) {
+				await queryRunner.query(`
+					CREATE TABLE "report_code_bank" (
+						"id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+						"instituteId" integer,
+						"year" integer NOT NULL,
+						"type" varchar(20) NOT NULL,
+						"areaId" integer,
+						"educationGradeLevelId" integer,
+						"status" varchar(20) NOT NULL DEFAULT ('OPEN'),
+						"codes" text,
+						"createdById" integer,
+						"closedById" integer,
+						"closedAt" datetime,
+						"editableUntil" datetime,
+						"createdAt" datetime NOT NULL DEFAULT (datetime('now')),
+						"updatedAt" datetime NOT NULL DEFAULT (datetime('now'))
+					)
+				`);
+				await queryRunner.query(`CREATE INDEX "IDX_report_code_bank_scope" ON "report_code_bank" ("instituteId", "year", "type", "areaId", "educationGradeLevelId")`);
+				this.logger.log('Tabla report_code_bank creada.');
+			} else if (!has.findColumnByName('editableUntil')) {
+				await queryRunner.query(`ALTER TABLE "report_code_bank" ADD COLUMN "editableUntil" datetime`);
+				this.logger.log('Columna report_code_bank.editableUntil agregada.');
+			}
+		} finally {
+			await queryRunner.release();
+		}
 	}
 
 	/**

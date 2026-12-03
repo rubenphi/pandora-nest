@@ -34,6 +34,7 @@ import { ObservationsModule } from './modules/observations/observations.module';
 import { LessonPlansModule } from './modules/lesson-plans/lesson-plans.module';
 import { PeriodReportsModule } from './modules/period-reports/period-reports.module';
 import { SedesModule } from './modules/sedes/sedes.module';
+import { EducationLevelsModule } from './modules/education-levels/education-levels.module';
 import { entities } from './database/entities';
 import { getDataDir, isValidSqlite } from './common/utils/paths.util';
 import { AppInitializerService } from './database/app-initializer.service';
@@ -41,6 +42,8 @@ import { User } from './modules/users/user.entity';
 import { Institute } from './modules/institutes/institute.entity';
 import { SurveyTemplate } from './modules/surveys/survey-template.entity';
 import { createNodeSqliteShim } from './database/node-sqlite.shim';
+import { AddInstituteNameOrder1796400000000 } from './database/migrations/1796400000000-AddInstituteNameOrder';
+import { AddEducationLevelsAndCourseGrade1796500000000 } from './database/migrations/1796500000000-AddEducationLevelsAndCourseGrade';
 
 @Module({
 	imports: [
@@ -80,6 +83,11 @@ import { createNodeSqliteShim } from './database/node-sqlite.shim';
 						synchronize,
 						dropSchema: false,
 						entities,
+						migrations: [
+							AddInstituteNameOrder1796400000000,
+							AddEducationLevelsAndCourseGrade1796500000000,
+						],
+						migrationsRun: true,
 					};
 				}
 
@@ -93,6 +101,8 @@ import { createNodeSqliteShim } from './database/node-sqlite.shim';
 					synchronize: true,
 					dropSchema: false,
 					entities,
+					migrations: [AddInstituteNameOrder1796400000000],
+					migrationsRun: true,
 					retryAttempts: 2,
 					retryDelay: 2000,
 				};
@@ -127,6 +137,7 @@ import { createNodeSqliteShim } from './database/node-sqlite.shim';
 		LessonPlansModule,
 		PeriodReportsModule,
 		SedesModule,
+		EducationLevelsModule,
 		TypeOrmModule.forFeature([User, Institute, SurveyTemplate]),
 	],
 	providers: [AppInitializerService],

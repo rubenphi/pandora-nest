@@ -20,6 +20,9 @@ import { SubmitPeriodReportSheetDto } from './dto/submit-period-report-sheet.dto
 import { GeneratePeriodReportsDto } from './dto/generate-period-reports.dto';
 import { UnlockPeriodReportsDto } from './dto/unlock-period-reports.dto';
 import { UpdateSheetStudentDto } from './dto/update-sheet-student.dto';
+import { AnnualReportQueryDto } from './dto/annual-report-query.dto';
+import { PeriodSummaryQueryDto } from './dto/period-summary-query.dto';
+import { UpdateEnrollmentStatusDto } from './dto/update-enrollment-status.dto';
 
 @ApiTags('Period Reports')
 @Controller('period-reports')
@@ -67,6 +70,47 @@ export class PeriodReportsController {
 	}
 
 	@Auth()
+	@Get('annual')
+	getAnnualReport(@Query() dto: AnnualReportQueryDto, @User() user: UserEntity) {
+		return this.service.getAnnualReport(dto, user);
+	}
+
+	@Auth()
+	@Get('period-summary')
+	getPeriodSummary(@Query() dto: PeriodSummaryQueryDto, @User() user: UserEntity) {
+		return this.service.getPeriodSummaryReport(dto, user);
+	}
+
+	@Auth()
+	@Get('download-all')
+	async downloadAll(
+		@Query('courseId') courseId: number,
+		@Query('periodId') periodId: number,
+		@Query('year') year: number,
+		@User() user: UserEntity,
+		@Res() res: Response,
+	) {
+		const { buffer, fileName } = await this.service.downloadAllPeriodReports(
+			Number(courseId),
+			Number(periodId),
+			Number(year),
+			user,
+		);
+		res.set({
+			'Content-Type': 'application/pdf',
+			'Content-Disposition': `attachment; filename="${fileName}"`,
+		});
+		res.send(buffer);
+	}
+
+	@Roles(Role.Admin, Role.Director, Role.Coordinator)
+	@Auth()
+	@Patch('enrollment-status')
+	updateEnrollmentStatus(@Body() dto: UpdateEnrollmentStatusDto, @User() user: UserEntity) {
+		return this.service.updateEnrollmentStatus(dto, user);
+	}
+
+	@Auth()
 	@Post('sheet/submit')
 	submitSheet(@Body() dto: SubmitPeriodReportSheetDto, @User() user: UserEntity) {
 		return this.service.submitSheet(dto, user);
@@ -102,6 +146,49 @@ export class PeriodReportsController {
 	@Post('unlock')
 	unlock(@Body() dto: UnlockPeriodReportsDto, @User() user: UserEntity) {
 		return this.service.unlock(dto, user);
+	}
+
+	@Auth()
+	@Get('code-banks')
+	getCodeBanks(@Query() query: any, @User() user: UserEntity) {
+		return this.service.getReportCodeBanks(user, {
+			instituteId: Number(query.instituteId),
+			year: Number(query.year),
+			type: query.type,
+			areaId: query.areaId ? Number(query.areaId) : undefined,
+			educationGradeLevelId: query.educationGradeLevelId ? Number(query.educationGradeLevelId) : undefined,
+		});
+	}
+
+	@Auth()
+	@Post('code-banks')
+	upsertCodeBank(@Body() dto: any, @User() user: UserEntity) {
+		return this.service.upsertReportCodeBank(user, dto);
+	}
+
+	@Roles(Role.Admin, Role.Director, Role.Coordinator)
+	@Auth()
+	@Post('code-banks/close')
+	closeCodeBank(@Body() dto: any, @User() user: UserEntity) {
+		return this.service.closeReportCodeBank(user, dto);
+	}
+
+	@Auth()
+	@Post('code-banks/copy')
+	copyCodeBank(@Body() dto: any, @User() user: UserEntity) {
+		return this.service.copyReportCodeBank(user, dto);
+	}
+
+	@Auth()
+	@Get('sheet/:sheetId/personal-codes')
+	getSheetPersonalCodes(@Param('sheetId') sheetId: number, @User() user: UserEntity) {
+		return this.service.getSheetPersonalCodes(user, Number(sheetId));
+	}
+
+	@Auth()
+	@Patch('sheet/:sheetId/personal-codes')
+	saveSheetPersonalCodes(@Param('sheetId') sheetId: number, @Body() dto: any, @User() user: UserEntity) {
+		return this.service.saveSheetPersonalCodes(user, Number(sheetId), dto);
 	}
 
 	@Auth()

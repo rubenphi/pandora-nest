@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsBoolean, IsOptional } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional } from 'class-validator';
 
 export class UpdateInstituteDto {
 	@ApiProperty({
@@ -30,4 +30,13 @@ export class UpdateInstituteDto {
 	})
 	@IsOptional()
 	readonly academicConfig?: any;
+
+	@ApiProperty({
+		description: 'Order used to display first name and last name together',
+		required: false,
+		enum: ['name-first', 'lastName-first'],
+	})
+	@IsOptional()
+	@IsIn(['name-first', 'lastName-first'])
+	readonly nameOrder?: 'name-first' | 'lastName-first';
 }

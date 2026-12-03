@@ -27,6 +27,14 @@ export class QueryCourseDto {
 	@IsInt()
 	readonly sedeId: number;
 	@ApiProperty({
+		description: 'Education grade level id',
+		required: false,
+	})
+	@IsOptional()
+	@Type(() => Number)
+	@IsInt()
+	readonly educationGradeLevelId?: number;
+	@ApiProperty({
 		description: 'Search course if exist or not',
 		required: false,
 	})

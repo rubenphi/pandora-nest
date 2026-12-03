@@ -8,6 +8,7 @@ import { PeriodReportSheetStudent } from './entities/period-report-sheet-student
 import { PeriodOfficialReport } from './entities/period-official-report.entity';
 import { PeriodReportAudit } from './entities/period-report-audit.entity';
 import { PeriodReportUnlockGrant } from './entities/period-report-unlock-grant.entity';
+import { ReportCodeBank } from './entities/report-code-bank.entity';
 import { Course } from '../courses/course.entity';
 import { Period } from '../periods/period.entity';
 import { Institute } from '../institutes/institute.entity';
@@ -15,6 +16,7 @@ import { UserToCourse } from '../users/userToCourse.entity';
 import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
 import { CourseAreaWeeklyHours } from '../courses/course-area-weekly-hours.entity';
 import { Area } from '../areas/area.entity';
+import { EducationGradeLevel } from '../education-levels/education-grade-level.entity';
 import { GradesModule } from '../grades/grades.module';
 import { InvitationsModule } from '../invitations/invitations.module';
 import { AttendanceModule } from '../attendance/attendance.module';
@@ -31,6 +33,7 @@ import { InstitutesModule } from '../institutes/institutes.module';
 			PeriodOfficialReport,
 			PeriodReportAudit,
 			PeriodReportUnlockGrant,
+			ReportCodeBank,
 			Course,
 			Period,
 			Institute,
@@ -38,6 +41,7 @@ import { InstitutesModule } from '../institutes/institutes.module';
 			CourseAreaTeacher,
 			CourseAreaWeeklyHours,
 			Area,
+			EducationGradeLevel,
 		]),
 		forwardRef(() => GradesModule),
 		InvitationsModule,

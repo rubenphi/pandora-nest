@@ -8,6 +8,8 @@ import { CourseAreaTeacher } from '../modules/courses/course-area-teacher.entity
 import { CourseArea } from '../modules/courses/course-area.entity';
 import { CourseAreaWeeklyHours } from '../modules/courses/course-area-weekly-hours.entity';
 import { Course } from '../modules/courses/course.entity';
+import { EducationGradeLevel } from '../modules/education-levels/education-grade-level.entity';
+import { EducationLevel } from '../modules/education-levels/education-level.entity';
 import { Criterion } from '../modules/criteria/criterion.entity';
 import { Grade } from '../modules/grades/grade.entity';
 import { Group } from '../modules/groups/group.entity';
@@ -31,6 +33,7 @@ import { PeriodReportSheetStudent } from '../modules/period-reports/entities/per
 import { PeriodOfficialReport } from '../modules/period-reports/entities/period-official-report.entity';
 import { PeriodReportAudit } from '../modules/period-reports/entities/period-report-audit.entity';
 import { PeriodReportUnlockGrant } from '../modules/period-reports/entities/period-report-unlock-grant.entity';
+import { ReportCodeBank } from '../modules/period-reports/entities/report-code-bank.entity';
 import { PollOption } from '../modules/polls/poll-option.entity';
 import { PollVote } from '../modules/polls/poll-vote.entity';
 import { Poll } from '../modules/polls/poll.entity';
@@ -60,6 +63,8 @@ export const entities = [
 	CourseArea,
 	CourseAreaWeeklyHours,
 	Course,
+	EducationGradeLevel,
+	EducationLevel,
 	Criterion,
 	Grade,
 	Group,
@@ -83,6 +88,7 @@ export const entities = [
 	PeriodOfficialReport,
 	PeriodReportAudit,
 	PeriodReportUnlockGrant,
+	ReportCodeBank,
 	PollOption,
 	PollVote,
 	Poll,

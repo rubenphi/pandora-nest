@@ -35,7 +35,7 @@ export class GeneratePeriodReportsDto {
 	@IsString()
 	authCode?: string;
 
-	@ApiProperty({ required: false, description: 'Allow generation when some subject snapshots are missing' })
+	@ApiProperty({ required: false, description: 'Allow generation when some subject sheets are missing' })
 	@IsOptional()
 	@IsBoolean()
 	allowMissingSnapshots?: boolean;
