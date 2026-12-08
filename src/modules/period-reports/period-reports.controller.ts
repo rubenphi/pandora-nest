@@ -22,6 +22,7 @@ import { UnlockPeriodReportsDto } from './dto/unlock-period-reports.dto';
 import { UpdateSheetStudentDto } from './dto/update-sheet-student.dto';
 import { AnnualReportQueryDto } from './dto/annual-report-query.dto';
 import { PeriodSummaryQueryDto } from './dto/period-summary-query.dto';
+import { SabanaQueryDto } from './dto/sabana-query.dto';
 import { UpdateEnrollmentStatusDto } from './dto/update-enrollment-status.dto';
 
 @ApiTags('Period Reports')
@@ -69,6 +70,21 @@ export class PeriodReportsController {
 		return this.service.listReports(Number(courseId), Number(periodId), Number(year), user);
 	}
 
+	@Roles(Role.Guardian, Role.Admin, Role.Director, Role.Coordinator)
+	@Auth()
+	@Get('guardian/reports')
+	listGuardianReports(
+		@Query('studentId') studentId: number,
+		@Query('year') year: number,
+		@User() user: UserEntity,
+	) {
+		return this.service.listGuardianReports(
+			user,
+			studentId ? Number(studentId) : undefined,
+			year ? Number(year) : undefined,
+		);
+	}
+
 	@Auth()
 	@Get('annual')
 	getAnnualReport(@Query() dto: AnnualReportQueryDto, @User() user: UserEntity) {
@@ -79,6 +95,12 @@ export class PeriodReportsController {
 	@Get('period-summary')
 	getPeriodSummary(@Query() dto: PeriodSummaryQueryDto, @User() user: UserEntity) {
 		return this.service.getPeriodSummaryReport(dto, user);
+	}
+
+	@Auth()
+	@Get('sabana')
+	getSabana(@Query() dto: SabanaQueryDto, @User() user: UserEntity) {
+		return this.service.getSabanaReport(dto, user);
 	}
 
 	@Auth()

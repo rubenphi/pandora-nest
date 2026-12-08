@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { UsersService } from './users.service';
 import { UsersController } from './users.controller';
 import { User } from './user.entity';
+import { UserGuardian } from './user-guardian.entity';
 import { Institute } from '../institutes/institute.entity';
 import { Invitation } from '../invitations/invitation.entity';
 import { UserToCourse } from './userToCourse.entity';
@@ -18,6 +19,7 @@ import { InvitationsModule } from '../invitations/invitations.module';
 		InvitationsModule,
 		TypeOrmModule.forFeature([
 			User,
+			UserGuardian,
 			Institute,
 			Invitation,
 			UserToCourse,

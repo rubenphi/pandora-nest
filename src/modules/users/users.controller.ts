@@ -21,6 +21,7 @@ import {
 } from './dto';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth, User as UserDecorator } from 'src/common/decorators';
+import { Role, Roles } from '../auth/roles.decorator';
 import { OptionalJwtAuthGuard } from '../auth/guards';
 import { Course } from '../courses/course.entity';
 import { UserToCourse } from './userToCourse.entity';
@@ -43,6 +44,14 @@ export class UsersController {
 	@ApiResponse({ status: 200, description: 'Return all users.' })
 	getUsers(@Query() queryUser: QueryUserDto): Promise<User[]> {
 		return this.userService.getUsers(queryUser);
+	}
+
+	@Roles(Role.Guardian, Role.Admin, Role.Director, Role.Coordinator)
+	@Auth()
+	@Get('guardian/students')
+	@ApiOperation({ summary: 'Get students linked to the logged-in guardian' })
+	getGuardianStudents(@UserDecorator() user: User) {
+		return this.userService.getGuardianStudents(user.id);
 	}
 
 	@Auth()
@@ -150,5 +159,38 @@ export class UsersController {
 			deactivateDto.assignmentTypes,
 			deactivateDto.enrollmentStatus,
 		);
+	}
+
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
+	@Auth()
+	@Get(':id/guardians')
+	getStudentGuardians(@Param('id') id: number) {
+		return this.userService.getStudentGuardians(Number(id));
+	}
+
+	@Roles(Role.Admin, Role.Director, Role.Coordinator)
+	@Auth()
+	@Post(':id/guardians')
+	linkGuardian(
+		@Param('id') id: number,
+		@Body() body: { guardianId: number; relationship?: string },
+		@UserDecorator() userLoged: User,
+	) {
+		return this.userService.linkGuardianToStudent(
+			Number(id),
+			Number(body.guardianId),
+			body.relationship,
+			userLoged,
+		);
+	}
+
+	@Roles(Role.Admin, Role.Director, Role.Coordinator)
+	@Auth()
+	@Delete(':id/guardians/:guardianId')
+	unlinkGuardian(
+		@Param('id') id: number,
+		@Param('guardianId') guardianId: number,
+	) {
+		return this.userService.unlinkGuardianFromStudent(Number(id), Number(guardianId));
 	}
 }

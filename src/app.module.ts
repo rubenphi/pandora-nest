@@ -35,6 +35,7 @@ import { LessonPlansModule } from './modules/lesson-plans/lesson-plans.module';
 import { PeriodReportsModule } from './modules/period-reports/period-reports.module';
 import { SedesModule } from './modules/sedes/sedes.module';
 import { EducationLevelsModule } from './modules/education-levels/education-levels.module';
+import { ElectionsModule } from './modules/elections/elections.module';
 import { entities } from './database/entities';
 import { getDataDir, isValidSqlite } from './common/utils/paths.util';
 import { AppInitializerService } from './database/app-initializer.service';
@@ -44,6 +45,8 @@ import { SurveyTemplate } from './modules/surveys/survey-template.entity';
 import { createNodeSqliteShim } from './database/node-sqlite.shim';
 import { AddInstituteNameOrder1796400000000 } from './database/migrations/1796400000000-AddInstituteNameOrder';
 import { AddEducationLevelsAndCourseGrade1796500000000 } from './database/migrations/1796500000000-AddEducationLevelsAndCourseGrade';
+import { AddElectionsTables1796600000000 } from './database/migrations/1796600000000-AddElectionsTables';
+import { AddCandidatePartyColumns1796700000000 } from './database/migrations/1796700000000-AddCandidatePartyColumns';
 
 @Module({
 	imports: [
@@ -86,6 +89,8 @@ import { AddEducationLevelsAndCourseGrade1796500000000 } from './database/migrat
 						migrations: [
 							AddInstituteNameOrder1796400000000,
 							AddEducationLevelsAndCourseGrade1796500000000,
+							AddElectionsTables1796600000000,
+							AddCandidatePartyColumns1796700000000,
 						],
 						migrationsRun: true,
 					};
@@ -101,7 +106,12 @@ import { AddEducationLevelsAndCourseGrade1796500000000 } from './database/migrat
 					synchronize: true,
 					dropSchema: false,
 					entities,
-					migrations: [AddInstituteNameOrder1796400000000],
+					migrations: [
+						AddInstituteNameOrder1796400000000,
+						AddEducationLevelsAndCourseGrade1796500000000,
+						AddElectionsTables1796600000000,
+						AddCandidatePartyColumns1796700000000,
+					],
 					migrationsRun: true,
 					retryAttempts: 2,
 					retryDelay: 2000,
@@ -138,6 +148,7 @@ import { AddEducationLevelsAndCourseGrade1796500000000 } from './database/migrat
 		PeriodReportsModule,
 		SedesModule,
 		EducationLevelsModule,
+		ElectionsModule,
 		TypeOrmModule.forFeature([User, Institute, SurveyTemplate]),
 	],
 	providers: [AppInitializerService],

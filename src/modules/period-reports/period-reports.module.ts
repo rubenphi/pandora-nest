@@ -13,6 +13,7 @@ import { Course } from '../courses/course.entity';
 import { Period } from '../periods/period.entity';
 import { Institute } from '../institutes/institute.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
+import { UserGuardian } from '../users/user-guardian.entity';
 import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
 import { CourseAreaWeeklyHours } from '../courses/course-area-weekly-hours.entity';
 import { Area } from '../areas/area.entity';
@@ -38,6 +39,7 @@ import { InstitutesModule } from '../institutes/institutes.module';
 			Period,
 			Institute,
 			UserToCourse,
+			UserGuardian,
 			CourseAreaTeacher,
 			CourseAreaWeeklyHours,
 			Area,

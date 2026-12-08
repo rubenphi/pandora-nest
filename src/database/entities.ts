@@ -8,6 +8,12 @@ import { CourseAreaTeacher } from '../modules/courses/course-area-teacher.entity
 import { CourseArea } from '../modules/courses/course-area.entity';
 import { CourseAreaWeeklyHours } from '../modules/courses/course-area-weekly-hours.entity';
 import { Course } from '../modules/courses/course.entity';
+import { ElectionBallot } from '../modules/elections/entities/election-ballot.entity';
+import { ElectionCandidate } from '../modules/elections/entities/election-candidate.entity';
+import { ElectionVoterRegistry } from '../modules/elections/entities/election-voter-registry.entity';
+import { Election } from '../modules/elections/entities/election.entity';
+import { GovernanceRoleCatalog } from '../modules/elections/entities/governance-role-catalog.entity';
+import { StudentGovernanceRole } from '../modules/elections/entities/student-governance-role.entity';
 import { EducationGradeLevel } from '../modules/education-levels/education-grade-level.entity';
 import { EducationLevel } from '../modules/education-levels/education-level.entity';
 import { Criterion } from '../modules/criteria/criterion.entity';
@@ -49,6 +55,7 @@ import { SurveyResponse } from '../modules/surveys/survey-response.entity';
 import { SurveySession } from '../modules/surveys/survey-session.entity';
 import { SurveyTemplate } from '../modules/surveys/survey-template.entity';
 import { User } from '../modules/users/user.entity';
+import { UserGuardian } from '../modules/users/user-guardian.entity';
 import { UserToCourse } from '../modules/users/userToCourse.entity';
 import { UserToGroup } from '../modules/users/userToGroup.entity';
 
@@ -104,7 +111,14 @@ export const entities = [
 	SurveySession,
 	SurveyTemplate,
 	User,
+	UserGuardian,
 	UserToCourse,
 	UserToGroup,
+	GovernanceRoleCatalog,
+	Election,
+	ElectionCandidate,
+	ElectionVoterRegistry,
+	ElectionBallot,
+	StudentGovernanceRole,
 ];
 

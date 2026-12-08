@@ -10,6 +10,7 @@ export enum Role {
 	// Rol solo de asignación a curso; no otorga permisos globales.
 	DirectorCurso = 'directorCurso',
 	Coordinator = 'coordinator',
+	Guardian = 'guardian',
 }
 
 export const Roles = (...args: string[]) => SetMetadata('roles', args);

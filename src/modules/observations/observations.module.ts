@@ -7,6 +7,7 @@ import { ObservationsController } from './observations.controller';
 import { Area } from '../areas/area.entity';
 import { Course } from '../courses/course.entity';
 import { User } from '../users/user.entity';
+import { UserGuardian } from '../users/user-guardian.entity';
 import { Invitation } from '../invitations/invitation.entity';
 import { InvitationsModule } from '../invitations/invitations.module';
 
@@ -19,6 +20,7 @@ import { InvitationsModule } from '../invitations/invitations.module';
 			Area,
 			Course,
 			User,
+			UserGuardian,
 			Invitation,
 		]),
 	],

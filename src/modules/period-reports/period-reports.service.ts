@@ -15,6 +15,7 @@ import { jsPDF } from 'jspdf';
 import { getUploadsDir } from '../../common/utils/paths.util';
 import { Role } from '../auth/roles.decorator';
 import { User } from '../users/user.entity';
+import { UserGuardian } from '../users/user-guardian.entity';
 import { Course } from '../courses/course.entity';
 import { Period } from '../periods/period.entity';
 import { AcademicConfig, Institute } from '../institutes/institute.entity';
@@ -52,6 +53,7 @@ import { UnlockPeriodReportsDto } from './dto/unlock-period-reports.dto';
 import { UpdateSheetStudentDto } from './dto/update-sheet-student.dto';
 import { AnnualReportQueryDto } from './dto/annual-report-query.dto';
 import { PeriodSummaryQueryDto } from './dto/period-summary-query.dto';
+import { SabanaQueryDto } from './dto/sabana-query.dto';
 import { UpdateEnrollmentStatusDto } from './dto/update-enrollment-status.dto';
 import {
 	asignarPuestos,
@@ -124,6 +126,8 @@ export class PeriodReportsService {
 		private readonly instituteRepo: Repository<Institute>,
 		@InjectRepository(UserToCourse)
 		private readonly userToCourseRepo: Repository<UserToCourse>,
+		@InjectRepository(UserGuardian)
+		private readonly userGuardianRepo: Repository<UserGuardian>,
 		@InjectRepository(CourseAreaTeacher)
 		private readonly courseAreaTeacherRepo: Repository<CourseAreaTeacher>,
 		@InjectRepository(CourseAreaWeeklyHours)
@@ -2508,13 +2512,48 @@ export class PeriodReportsService {
 		return this.getStatus(courseId, periodId, year, user);
 	}
 
+	async listGuardianReports(user: User, studentId?: number, year?: number) {
+		const links = await this.userGuardianRepo.find({
+			where: { guardian: { id: user.id }, active: true },
+			relations: ['student'],
+		});
+		const linkedIds = links.map((l) => l.student?.id).filter(Boolean);
+		if (!linkedIds.length) return [];
+		if (studentId && !linkedIds.includes(studentId)) {
+			throw new ForbiddenException('No autorizado para consultar informes de este estudiante');
+		}
+		const targetIds = studentId ? [studentId] : linkedIds;
+		const qb = this.reportRepo
+			.createQueryBuilder('r')
+			.leftJoinAndSelect('r.student', 'student')
+			.leftJoinAndSelect('r.course', 'course')
+			.leftJoinAndSelect('r.period', 'period')
+			.where('student.id IN (:...targetIds)', { targetIds })
+			.orderBy('r.year', 'DESC')
+			.addOrderBy('period.id', 'ASC')
+			.addOrderBy('r.createdAt', 'DESC');
+		if (year) qb.andWhere('r.year = :year', { year });
+		return qb.getMany();
+	}
+
 	async getReportFile(reportId: number, user: User) {
 		const report = await this.reportRepo.findOne({
 			where: { id: reportId },
 			relations: ['course', 'course.institute', 'student', 'period'],
 		});
 		if (!report) throw new NotFoundException('Report not found');
-		if (user.rol !== Role.Admin && user.institute?.id !== report.course.institute.id) {
+		if (user.rol === Role.Guardian) {
+			const link = await this.userGuardianRepo.findOne({
+				where: {
+					guardian: { id: user.id },
+					student: { id: report.student?.id },
+					active: true,
+				},
+			});
+			if (!link) throw new ForbiddenException('No autorizado');
+		} else if (user.rol === Role.Student || user.rol === Role.User) {
+			if (report.student?.id !== user.id) throw new ForbiddenException('No autorizado');
+		} else if (user.rol !== Role.Admin && user.institute?.id !== report.course.institute.id) {
 			throw new ForbiddenException('No autorizado');
 		}
 		const abs = join(getUploadsDir(), report.filePath);
@@ -2789,5 +2828,364 @@ export class PeriodReportsService {
 			targetId: `sheet:${sheet.id}`,
 		});
 		return { sheetId: sheet.id, codes: sheet.personalCodes };
+	}
+
+	/**
+	 * Sábana de notas consolidada (Plan 04):
+	 * Reutiliza planillas (PeriodReportSheet), escala institucional, estados de matrícula e inasistencias.
+	 * Incluye estudiantes RETIRADO / DESERTOR marcados visualmente, excluidos de promedios y conteos.
+	 */
+	async getSabanaReport(dto: SabanaQueryDto, user: User) {
+		if (!this.isStaff(user) && user?.rol !== Role.Teacher) {
+			throw new ForbiddenException('No autorizado');
+		}
+
+		const instituteId = dto.instituteId ?? user?.institute?.id;
+		if (!instituteId) throw new BadRequestException('No se pudo resolver la institución');
+		if (user?.rol !== Role.Admin && user?.institute?.id !== instituteId) {
+			throw new ForbiddenException('No autorizado para esta institución');
+		}
+
+		const institute = await this.instituteRepo.findOne({ where: { id: instituteId } });
+		if (!institute) throw new NotFoundException('Institute not found');
+
+		const periods = await this.periodRepo.find({
+			where: { institute: { id: instituteId }, exist: true },
+			order: { id: 'ASC' },
+		});
+		if (!periods.length) throw new BadRequestException('La institución no tiene periodos configurados');
+
+		const mode: 'period' | 'annual' = dto.mode === 'annual' || !dto.periodId ? 'annual' : 'period';
+		const selectedPeriod =
+			mode === 'period' ? periods.find((p) => p.id === Number(dto.periodId)) ?? (await this.getPeriod(Number(dto.periodId), user)) : null;
+		const includeHistory = Boolean(dto.history);
+		const periodsToQuery = includeHistory || mode === 'annual' ? periods : [selectedPeriod!];
+
+		const nivelesDesempeno = getPerformanceLevels(institute.academicConfig, dto.year);
+		const escalaDesempeno = PERFORMANCE_LEVEL_KEYS.map((key) => {
+			const nivel = nivelesDesempeno[key];
+			return {
+				key,
+				label: nivel.label,
+				shortLabel: shortPerformanceLabel(nivel, key),
+				color: nivel.color,
+				min: nivel.min,
+				max: nivel.max,
+			};
+		});
+
+		const courseWhere: any = { institute: { id: instituteId }, exist: true };
+		if (dto.sedeId) courseWhere.sede = { id: dto.sedeId };
+		if (dto.gradeLevelId) courseWhere.educationGradeLevel = { id: dto.gradeLevelId };
+		let courses = dto.courseId
+			? [await this.getCourse(dto.courseId, user)]
+			: await this.courseRepo.find({
+					where: courseWhere,
+					relations: ['sede', 'institute', 'educationGradeLevel', 'educationGradeLevel.educationLevel'],
+					order: { name: 'ASC' },
+				});
+
+		let teacherAreasByCourse: Map<number, Set<number>> | null = null;
+		if (user?.rol === Role.Teacher) {
+			const assignments = await this.courseAreaTeacherRepo.find({
+				where: { teacher: { id: user.id }, year: dto.year, active: true },
+				relations: ['course', 'area'],
+			});
+			teacherAreasByCourse = new Map<number, Set<number>>();
+			for (const a of assignments) {
+				if (!a.course?.id || !a.area?.id) continue;
+				const set = teacherAreasByCourse.get(a.course.id) || new Set<number>();
+				set.add(a.area.id);
+				teacherAreasByCourse.set(a.course.id, set);
+			}
+			courses = courses.filter((c) => teacherAreasByCourse!.has(c.id));
+		}
+
+		const columnMap = new Map<number, { areaId: number; areaName: string; generatedCount: number; expectedCount: number }>();
+		const students: any[] = [];
+		let retiredCount = 0;
+		let dropoutCount = 0;
+		let activeCount = 0;
+		let totalAreasPerdidas = 0;
+		let totalNotasFaltantes = 0;
+		let totalPlanillasFaltantes = 0;
+
+		const periodIdsToQuery = periodsToQuery.map((p) => p.id);
+
+		for (const course of courses) {
+			let areas = await this.getCourseAreas(course.id, dto.year, institute);
+			if (teacherAreasByCourse) {
+				const allowed = teacherAreasByCourse.get(course.id) || new Set<number>();
+				areas = areas.filter((a) => allowed.has(a.id));
+			}
+
+			const enrollments = await this.userToCourseRepo.find({
+				where: { course: { id: course.id }, year: dto.year, rol: 'student' },
+				relations: ['user'],
+			});
+			if (!enrollments.length) continue;
+
+			const sheets = periodIdsToQuery.length
+				? await this.sheetRepo.find({
+						where: {
+							course: { id: course.id },
+							period: { id: In(periodIdsToQuery) },
+							year: dto.year,
+						},
+						relations: ['period', 'area', 'students', 'students.student'],
+					})
+				: [];
+
+			const sheetAreaIds = new Set(sheets.map((s) => s.area?.id).filter(Boolean));
+			areas = areas.filter((a) => a.teacherId !== null || sheetAreaIds.has(a.id));
+
+			const generatedSheets = new Set<string>();
+			const snapshotMap = new Map<string, number | null>();
+			for (const sheet of sheets) {
+				if (!sheet.period?.id || !sheet.area?.id) continue;
+				generatedSheets.add(`${sheet.period.id}:${sheet.area.id}`);
+				for (const row of sheet.students || []) {
+					const value = row.reportedAverage ?? row.sourceAverage;
+					snapshotMap.set(
+						`${sheet.period.id}:${sheet.area.id}:${row.student?.id}`,
+						value == null || !Number.isFinite(Number(value)) ? null : Number(value),
+					);
+				}
+			}
+
+			for (const area of areas) {
+				const col = columnMap.get(area.id) || {
+					areaId: area.id,
+					areaName: area.name,
+					generatedCount: 0,
+					expectedCount: 0,
+				};
+				const allPeriodsGenerated = periodsToQuery.every((p) => generatedSheets.has(`${p.id}:${area.id}`));
+				col.expectedCount += 1;
+				if (allPeriodsGenerated) col.generatedCount += 1;
+				columnMap.set(area.id, col);
+			}
+
+			const attendanceByPeriod = new Map<number, { hasLessonSessions: boolean; byStudent: Map<number, any> }>();
+			for (const p of periodsToQuery) {
+				const summary = await this.attendanceService.getPeriodSummary(course.id, p.id, dto.year, user);
+				attendanceByPeriod.set(p.id, {
+					hasLessonSessions: summary.hasLessonSessions,
+					byStudent: new Map(summary.students.map((s) => [s.studentId, s])),
+				});
+			}
+
+			for (const enrollment of enrollments) {
+				const student = enrollment.user;
+				if (!student) continue;
+				if (student.rol && student.rol !== Role.Student && student.rol !== Role.User) {
+					continue;
+				}
+
+				const retirado =
+					enrollment.enrollmentStatus === EnrollmentStatus.RETIRADO ||
+					(!enrollment.active && enrollment.enrollmentStatus !== EnrollmentStatus.DESERTOR);
+				const desertor = enrollment.enrollmentStatus === EnrollmentStatus.DESERTOR;
+				const excluido = retirado || desertor;
+
+				if (retirado) retiredCount += 1;
+				else if (desertor) dropoutCount += 1;
+				else activeCount += 1;
+
+				let totalFallas = 0;
+				let llegadasTarde = 0;
+				let sinSesiones = true;
+				const fallasPorAreaTotal: Record<number, number> = {};
+
+				for (const p of periodsToQuery) {
+					if (mode === 'period' && !includeHistory && p.id !== selectedPeriod!.id) continue;
+					const att = attendanceByPeriod.get(p.id);
+					if (!att?.hasLessonSessions) continue;
+					sinSesiones = false;
+					const rowAtt = att.byStudent.get(student.id);
+					if (!rowAtt) continue;
+					for (const [aId, cnt] of Object.entries(rowAtt.fallByArea || {})) {
+						const k = Number(aId);
+						fallasPorAreaTotal[k] = (fallasPorAreaTotal[k] || 0) + Number(cnt || 0);
+						totalFallas += Number(cnt || 0);
+					}
+					llegadasTarde += Number(rowAtt.lateCount || 0);
+				}
+
+				const areaCells: Record<number, any> = {};
+				const areaResultsForAvg: Array<{ areaId: number; finalGrade: number | null; missingPeriodIds: number[] }> = [];
+
+				for (const area of areas) {
+					let grade: number | null = null;
+					let sheetGenerated = false;
+
+					if (mode === 'period' && selectedPeriod) {
+						const raw = snapshotMap.get(`${selectedPeriod.id}:${area.id}:${student.id}`) ?? null;
+						grade = raw == null || !Number.isFinite(Number(raw)) ? null : round2(Number(raw));
+						sheetGenerated = generatedSheets.has(`${selectedPeriod.id}:${area.id}`);
+					} else {
+						const res = calcularNotaFinalArea({
+							areaId: area.id,
+							areaName: area.name,
+							periods: periods.map((p) => ({
+								periodId: p.id,
+								grade: snapshotMap.get(`${p.id}:${area.id}:${student.id}`) ?? null,
+							})),
+						});
+						grade = res.finalGrade;
+						sheetGenerated = periods.every((p) => generatedSheets.has(`${p.id}:${area.id}`));
+					}
+
+					const desempeno = resolvePerformanceLevel(grade, institute.academicConfig, dto.year);
+					const lost = desempeno?.key === 'bajo';
+
+					let history: Record<string, any> | undefined;
+					if (includeHistory) {
+						history = {};
+						for (const p of periods) {
+							const pRaw = snapshotMap.get(`${p.id}:${area.id}:${student.id}`) ?? null;
+							const pGrade = pRaw == null || !Number.isFinite(Number(pRaw)) ? null : round2(Number(pRaw));
+							const pDesempeno = resolvePerformanceLevel(pGrade, institute.academicConfig, dto.year);
+							const pSheetGen = generatedSheets.has(`${p.id}:${area.id}`);
+							const pAtt = attendanceByPeriod.get(p.id);
+							const pAttStudent = pAtt?.byStudent.get(student.id);
+							const pFallas = pAtt?.hasLessonSessions ? Number(pAttStudent?.fallByArea?.[area.id] || 0) : null;
+							history[String(p.id)] = {
+								grade: pGrade,
+								sheetGenerated: pSheetGen,
+								fallas: pFallas,
+								desempeno: pDesempeno
+									? { key: pDesempeno.key, label: pDesempeno.label, shortLabel: pDesempeno.shortLabel, color: pDesempeno.color }
+									: null,
+							};
+						}
+					}
+
+					areaCells[area.id] = {
+						areaId: area.id,
+						areaName: area.name,
+						grade,
+						sheetGenerated,
+						lost,
+						fallas: sinSesiones ? null : fallasPorAreaTotal[area.id] ?? 0,
+						desempeno: desempeno
+							? { key: desempeno.key, label: desempeno.label, shortLabel: desempeno.shortLabel, color: desempeno.color }
+							: null,
+						...(history ? { history } : {}),
+					};
+
+					areaResultsForAvg.push({
+						areaId: area.id,
+						finalGrade: grade,
+						missingPeriodIds: grade === null ? [1] : [],
+					});
+				}
+
+				const areasPerdidas = excluido ? 0 : Object.values(areaCells).filter((c: any) => c.lost).length;
+				const notasFaltantes = excluido ? 0 : Object.values(areaCells).filter((c: any) => c.grade === null).length;
+				const planillasFaltantes = excluido ? 0 : Object.values(areaCells).filter((c: any) => !c.sheetGenerated).length;
+
+				if (!excluido) {
+					totalAreasPerdidas += areasPerdidas;
+					totalNotasFaltantes += notasFaltantes;
+					totalPlanillasFaltantes += planillasFaltantes;
+				}
+
+				const { promedio } = excluido ? { promedio: null } : calcularPromedioGeneral(areaResultsForAvg);
+				const gradedValues = excluido
+					? []
+					: Object.values(areaCells)
+							.map((c: any) => c.grade)
+							.filter((g): g is number => g !== null && Number.isFinite(Number(g)));
+				const promedioParcial = gradedValues.length
+					? round2(gradedValues.reduce((s, g) => s + g, 0) / gradedValues.length)
+					: null;
+				const promedioDesempeno = resolvePerformanceLevel(promedio ?? promedioParcial, institute.academicConfig, dto.year);
+
+				students.push({
+					studentId: student.id,
+					nombre: this.formatPersonName(student, institute) || student.email,
+					name: student.name || '',
+					lastName: student.lastName || '',
+					codigo: student.code ?? null,
+					cursoId: course.id,
+					curso: course.name,
+					gradeLevelId: course.educationGradeLevel?.id ?? null,
+					gradeLevelName: course.educationGradeLevel?.name ?? null,
+					gradeLevelOrder: course.educationGradeLevel?.order ?? null,
+					enrollmentStatus: enrollment.enrollmentStatus,
+					retirado,
+					desertor,
+					excluido,
+					areas: areaCells,
+					areasPerdidas,
+					notasFaltantes,
+					planillasFaltantes,
+					promedio,
+					promedioParcial,
+					promedioDesempeno: promedioDesempeno
+						? {
+								key: promedioDesempeno.key,
+								label: promedioDesempeno.label,
+								shortLabel: promedioDesempeno.shortLabel,
+								color: promedioDesempeno.color,
+							}
+						: null,
+					inasistencias: {
+						fallas: sinSesiones ? null : totalFallas,
+						llegadasTarde: sinSesiones ? null : llegadasTarde,
+						total: sinSesiones ? null : totalFallas + llegadasTarde,
+					},
+				});
+			}
+		}
+
+		students.sort((a, b) => {
+			const orderA = a.gradeLevelOrder ?? 9999;
+			const orderB = b.gradeLevelOrder ?? 9999;
+			if (orderA !== orderB) return orderA - orderB;
+			const courseCmp = String(a.curso || '').localeCompare(String(b.curso || ''), 'es');
+			if (courseCmp !== 0) return courseCmp;
+			return String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es');
+		});
+
+		const columns = Array.from(columnMap.values())
+			.map((c) => ({
+				areaId: c.areaId,
+				areaName: c.areaName,
+				allSheetsGenerated: c.expectedCount > 0 && c.generatedCount === c.expectedCount,
+				missingSheetsCount: c.expectedCount - c.generatedCount,
+			}))
+			.sort((a, b) => a.areaName.localeCompare(b.areaName, 'es'));
+
+		const activeAverages = students
+			.filter((s) => !s.excluido && (s.promedio ?? s.promedioParcial) !== null)
+			.map((s) => Number(s.promedio ?? s.promedioParcial));
+		const promedioGeneral = activeAverages.length
+			? round2(activeAverages.reduce((sum, v) => sum + v, 0) / activeAverages.length)
+			: null;
+
+		return {
+			instituteId: institute.id,
+			instituteName: institute.name,
+			year: dto.year,
+			mode,
+			includeHistory,
+			period: selectedPeriod ? { id: selectedPeriod.id, name: selectedPeriod.name } : null,
+			periods: periods.map((p) => ({ id: p.id, name: p.name })),
+			escalaDesempeno,
+			columns,
+			students,
+			summary: {
+				totalStudents: students.length,
+				activeStudents: activeCount,
+				retiredCount,
+				dropoutCount,
+				totalAreasPerdidas,
+				totalNotasFaltantes,
+				totalPlanillasFaltantes,
+				promedioGeneral,
+			},
+		};
 	}
 }

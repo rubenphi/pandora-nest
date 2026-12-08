@@ -28,13 +28,14 @@ const ROLES_STAFF = [
 	Role.Teacher,
 ];
 const ROLES_STUDENT = [Role.Student, Role.User];
+const ROLES_GUARDIAN = [Role.Guardian];
 
 @ApiTags('observations')
 @Controller('observations')
 export class ObservationsController {
 	constructor(private readonly observationsService: ObservationsService) {}
 
-	@Roles(...ROLES_STAFF, ...ROLES_STUDENT)
+	@Roles(...ROLES_STAFF, ...ROLES_STUDENT, ...ROLES_GUARDIAN)
 	@Auth()
 	@Get()
 	@ApiOperation({ summary: 'Listar observaciones con filtros' })
@@ -45,7 +46,7 @@ export class ObservationsController {
 		return this.observationsService.findAll(query, user);
 	}
 
-	@Roles(...ROLES_STAFF, ...ROLES_STUDENT)
+	@Roles(...ROLES_STAFF, ...ROLES_STUDENT, ...ROLES_GUARDIAN)
 	@Auth()
 	@Get(':id')
 	@ApiOperation({ summary: 'Obtener una observación por ID' })

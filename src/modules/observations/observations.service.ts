@@ -18,6 +18,7 @@ import {
 import { Area } from '../areas/area.entity';
 import { Course } from '../courses/course.entity';
 import { User } from '../users/user.entity';
+import { UserGuardian } from '../users/user-guardian.entity';
 import { Role } from '../auth/roles.decorator';
 import { Invitation } from '../invitations/invitation.entity';
 import { InvitationsService } from '../invitations/invitations.service';
@@ -41,6 +42,8 @@ export class ObservationsService {
 		private readonly descargoRepo: Repository<ObservationDescargo>,
 		@InjectRepository(User)
 		private readonly userRepo: Repository<User>,
+		@InjectRepository(UserGuardian)
+		private readonly userGuardianRepo: Repository<UserGuardian>,
 		@InjectRepository(Course)
 		private readonly courseRepo: Repository<Course>,
 		@InjectRepository(Area)
@@ -140,6 +143,14 @@ export class ObservationsService {
 
 		if (this.esEstudiante(user)) {
 			qb.andWhere('estudiante.id = :studentId', { studentId: user.id });
+		} else if (user.rol === Role.Guardian) {
+			const links = await this.userGuardianRepo.find({
+				where: { guardian: { id: user.id }, active: true },
+				relations: ['student'],
+			});
+			const studentIds = links.map((l) => l.student?.id).filter(Boolean);
+			if (!studentIds.length) return [];
+			qb.andWhere('estudiante.id IN (:...studentIds)', { studentIds });
 		} else if (user.institute?.id) {
 			qb.andWhere('institute.id = :instituteId', {
 				instituteId: user.institute.id,
@@ -190,6 +201,17 @@ export class ObservationsService {
 
 		if (this.esEstudiante(user)) {
 			if (observation.estudiante?.id !== user.id) {
+				throw new ForbiddenException('No puedes ver esta observación');
+			}
+		} else if (user.rol === Role.Guardian) {
+			const link = await this.userGuardianRepo.findOne({
+				where: {
+					guardian: { id: user.id },
+					student: { id: observation.estudiante?.id },
+					active: true,
+				},
+			});
+			if (!link) {
 				throw new ForbiddenException('No puedes ver esta observación');
 			}
 		} else if (

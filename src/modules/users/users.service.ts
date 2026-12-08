@@ -8,6 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository, Not, ILike, In } from 'typeorm';
 
 import { User } from './user.entity';
+import { UserGuardian } from './user-guardian.entity';
 import {
 	CreateUserDto,
 	UpdateUserDto,
@@ -47,6 +48,8 @@ export class UsersService {
 		private readonly userToGroupsRepository: Repository<UserToGroup>,
 		@InjectRepository(Course) // Inject CourseRepository
 		private readonly courseRepository: Repository<Course>,
+		@InjectRepository(UserGuardian)
+		private readonly userGuardianRepository: Repository<UserGuardian>,
 		private readonly invitationsService: InvitationsService,
 	) {}
 
@@ -652,5 +655,86 @@ export class UsersService {
 				});
 			}
 		}
+	}
+
+	async getGuardianStudents(guardianId: number) {
+		const links = await this.userGuardianRepository.find({
+			where: { guardian: { id: guardianId }, active: true },
+			relations: ['student', 'student.institute'],
+		});
+		const results = [];
+		for (const link of links) {
+			if (!link.student) continue;
+			const courses = await this.userToCourseRepository.find({
+				where: { user: { id: link.student.id }, active: true },
+				relations: ['course', 'course.sede', 'course.educationGradeLevel'],
+				order: { year: 'DESC' },
+			});
+			results.push({
+				id: link.id,
+				relationship: link.relationship,
+				student: link.student,
+				courses,
+			});
+		}
+		return results;
+	}
+
+	async getStudentGuardians(studentId: number) {
+		return this.userGuardianRepository.find({
+			where: { student: { id: studentId }, active: true },
+			relations: ['guardian'],
+		});
+	}
+
+	async linkGuardianToStudent(
+		studentId: number,
+		guardianId: number,
+		relationship = 'Acudiente',
+		userLoged?: User,
+	) {
+		const student = await this.userRepository.findOne({
+			where: { id: studentId },
+			relations: ['institute'],
+		});
+		const guardian = await this.userRepository.findOne({
+			where: { id: guardianId },
+			relations: ['institute'],
+		});
+		if (!student || !guardian) {
+			throw new NotFoundException('Usuario no encontrado');
+		}
+		if (
+			userLoged &&
+			userLoged.rol !== Role.Admin &&
+			(userLoged.institute?.id !== student.institute?.id ||
+				userLoged.institute?.id !== guardian.institute?.id)
+		) {
+			throw new ForbiddenException('No autorizado para vincular usuarios de otra institución');
+		}
+		const existing = await this.userGuardianRepository.findOne({
+			where: { student: { id: studentId }, guardian: { id: guardianId } },
+		});
+		if (existing) {
+			existing.active = true;
+			existing.relationship = relationship || existing.relationship || 'Acudiente';
+			return this.userGuardianRepository.save(existing);
+		}
+		const created = this.userGuardianRepository.create({
+			student,
+			guardian,
+			relationship: relationship || 'Acudiente',
+			active: true,
+		});
+		return this.userGuardianRepository.save(created);
+	}
+
+	async unlinkGuardianFromStudent(studentId: number, guardianId: number) {
+		const link = await this.userGuardianRepository.findOne({
+			where: { student: { id: studentId }, guardian: { id: guardianId }, active: true },
+		});
+		if (!link) throw new NotFoundException('Vínculo de acudiente no encontrado');
+		link.active = false;
+		await this.userGuardianRepository.save(link);
 	}
 }
