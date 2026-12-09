@@ -4,7 +4,7 @@ WORKDIR /app
 
 COPY package*.json ./
 COPY patches ./patches
-RUN npm ci
+RUN npm install --no-audit --no-fund
 
 COPY tsconfig*.json nest-cli.json ormconfig.ts ./
 COPY src ./src
@@ -21,12 +21,10 @@ ENV PORT=8080
 
 COPY package*.json ./
 COPY patches ./patches
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
+RUN node -e "require('@nestjs/jwt'); require('@google-cloud/storage'); console.log('Deps OK')"
 
 COPY --from=builder /app/dist ./dist
-
-# Opcional: si existe frontend compilado en www/, se sirve estáticamente
-# COPY www ./www
 
 EXPOSE 8080
 CMD ["node", "dist/src/main.js"]
