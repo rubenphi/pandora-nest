@@ -3,6 +3,7 @@ FROM node:20-alpine AS builder
 WORKDIR /app
 
 COPY package*.json ./
+COPY patches ./patches
 RUN npm ci
 
 COPY tsconfig*.json nest-cli.json ormconfig.ts ./
@@ -19,6 +20,7 @@ ENV NODE_ROLE=cloud_server
 ENV PORT=8080
 
 COPY package*.json ./
+COPY patches ./patches
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
