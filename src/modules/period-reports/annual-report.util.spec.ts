@@ -62,7 +62,7 @@ describe('annual-report.util (plan 03)', () => {
 		expect(resultado.missingAreaIds).toEqual([2]);
 	});
 
-	it('asigna puestos compartidos con salto en caso de empate', () => {
+	it('asigna puestos compartidos sin salto en caso de empate', () => {
 		const puestos = asignarPuestos([
 			{ studentId: 1, promedio: 4.5 },
 			{ studentId: 2, promedio: 4 },
@@ -74,11 +74,11 @@ describe('annual-report.util (plan 03)', () => {
 		expect(puestos.get(1)).toBe(1);
 		expect(puestos.get(2)).toBe(2);
 		expect(puestos.get(3)).toBe(2);
-		expect(puestos.get(4)).toBe(4);
+		expect(puestos.get(4)).toBe(3);
 		expect(puestos.has(5)).toBe(false);
 	});
 
-	it('comparte puesto con exactitud de 2 decimales en múltiples empates', () => {
+	it('comparte puesto con exactitud de 2 decimales sin salto en múltiples empates', () => {
 		const puestos = asignarPuestos([
 			{ studentId: 1, promedio: 5 },
 			{ studentId: 2, promedio: 5.004 },
@@ -90,9 +90,9 @@ describe('annual-report.util (plan 03)', () => {
 
 		expect(puestos.get(1)).toBe(1);
 		expect(puestos.get(2)).toBe(1);
-		expect(puestos.get(3)).toBe(3);
-		expect(puestos.get(4)).toBe(3);
-		expect(puestos.get(5)).toBe(5);
-		expect(puestos.get(6)).toBe(5);
+		expect(puestos.get(3)).toBe(2);
+		expect(puestos.get(4)).toBe(2);
+		expect(puestos.get(5)).toBe(3);
+		expect(puestos.get(6)).toBe(3);
 	});
 });

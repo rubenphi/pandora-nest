@@ -25,6 +25,7 @@ import {
 	ImportOmrBatchDto,
 	QueryElectionsDto,
 	UpdateCandidateDto,
+	UpdateElectionDto,
 	UpdateElectionScheduleDto,
 } from './dto';
 import { ElectionBallot } from './entities/election-ballot.entity';
@@ -667,29 +668,146 @@ export class ElectionsService implements OnModuleInit {
 		return this.electionRepo.save(election);
 	}
 
+	async updateElection(
+		electionId: number,
+		dto: UpdateElectionDto,
+		user: User,
+	) {
+		const election = await this.findOne(electionId);
+		if (!this.isGlobalDirective(user)) {
+			const targetCourseId = dto.courseId ?? election.course?.id;
+			if (!targetCourseId || election.createdBy?.id !== user.id) {
+				throw new ForbiddenException(
+					'No tienes permisos para editar esta elección.',
+				);
+			}
+			await this.assertCanManageCourse(user, targetCourseId);
+		}
+		if (election.status === ElectionStatus.CLOSED) {
+			throw new BadRequestException(
+				'Reabre la elección antes de editarla.',
+			);
+		}
+
+		if (dto.title !== undefined) election.title = dto.title.trim();
+		if (dto.description !== undefined) {
+			election.description = dto.description?.trim() || null;
+		}
+		if (dto.year !== undefined) election.year = dto.year;
+		if (dto.scope !== undefined) {
+			if (
+				!this.isGlobalDirective(user) &&
+				![ElectionScope.COURSE, ElectionScope.CUSTOM_COURSE].includes(dto.scope)
+			) {
+				throw new ForbiddenException(
+					'Solo directivos o administradores pueden asignar elecciones institucionales, de sede, grado o consejo.',
+				);
+			}
+			election.scope = dto.scope;
+		}
+		if (dto.sedeId !== undefined) {
+			election.sede = dto.sedeId ? ({ id: dto.sedeId } as Sede) : null;
+		}
+		if (dto.educationGradeLevelId !== undefined) {
+			election.educationGradeLevel = dto.educationGradeLevelId
+				? ({ id: dto.educationGradeLevelId } as EducationGradeLevel)
+				: null;
+		}
+		if (dto.courseId !== undefined) {
+			election.course = dto.courseId ? ({ id: dto.courseId } as Course) : null;
+		}
+		if (dto.isOfficialRole !== undefined) {
+			election.isOfficialRole = dto.isOfficialRole;
+		}
+		if (dto.roleCatalogId !== undefined) {
+			election.roleCatalog = dto.roleCatalogId
+				? ({ id: dto.roleCatalogId } as GovernanceRoleCatalog)
+				: null;
+		}
+		if (dto.allowBlankVote !== undefined) {
+			election.allowBlankVote = dto.allowBlankVote;
+		}
+		if (dto.closesAt !== undefined) {
+			election.closesAt = dto.closesAt ? new Date(dto.closesAt) : null;
+		}
+
+		return this.electionRepo.save(election);
+	}
+
+	async reopenElection(electionId: number, user: User) {
+		const election = await this.findOne(electionId);
+		if (!this.isGlobalDirective(user)) {
+			if (election.createdBy?.id !== user.id) {
+				throw new ForbiddenException(
+					'Solo quien creó la elección o un directivo puede reabrirla.',
+				);
+			}
+			if (election.course) {
+				await this.assertCanManageCourse(user, election.course.id);
+			}
+		}
+		if (election.status !== ElectionStatus.CLOSED) {
+			throw new BadRequestException('La elección no está cerrada.');
+		}
+
+		// Desactivar rol asignado automáticamente al cerrar esta elección para evitar duplicados al volver a cerrarla
+		await this.governanceRoleRepo.update(
+			{ sourceElection: { id: election.id }, active: true },
+			{ active: false },
+		);
+
+		election.status = ElectionStatus.OPEN;
+		if (election.closesAt && new Date() > election.closesAt) {
+			election.closesAt = null;
+		}
+		return this.electionRepo.save(election);
+	}
+
 	private async checkVoterEligibility(
 		election: Election,
 		user: User,
 	): Promise<{ eligible: boolean; reason?: string }> {
-		const enrollment = await this.userToCourseRepo.findOne({
+		const rawEnrollments = await this.userToCourseRepo.find({
 			where: {
 				user: { id: user.id },
 				year: election.year,
 				active: true,
-				enrollmentStatus: EnrollmentStatus.MATRICULADO,
 			},
 			relations: [
 				'course',
 				'course.institute',
 				'course.sede',
+				'course.sede.institute',
 				'course.educationGradeLevel',
 			],
 		});
 
-		if (
-			!enrollment ||
-			enrollment.course?.institute?.id !== election.institute.id
-		) {
+		let userInstituteId = user.institute?.id;
+		if (!userInstituteId) {
+			const dbUser = await this.userRepo.findOne({
+				where: { id: user.id },
+				relations: ['institute'],
+			});
+			userInstituteId = dbUser?.institute?.id;
+		}
+
+		const enrollments = Array.isArray(rawEnrollments) ? rawEnrollments : [];
+		const instituteEnrollments = enrollments.filter((e) => {
+			const enrollmentInstId =
+				e.course?.institute?.id ??
+				e.course?.sede?.institute?.id ??
+				userInstituteId;
+			return enrollmentInstId === election.institute.id;
+		});
+
+		const belongsToInstitute =
+			instituteEnrollments.length > 0 ||
+			userInstituteId === election.institute.id;
+
+		if (!belongsToInstitute) {
+			console.log(
+				`[Elections] checkVoterEligibility failed institute: user=${user.id}, userInst=${userInstituteId}, electionInst=${election.institute.id}, year=${election.year}, rawEnrollments=${enrollments.length}`,
+			);
 			return {
 				eligible: false,
 				reason: 'No estás habilitado para votar en esta institución.',
@@ -699,7 +817,9 @@ export class ElectionsService implements OnModuleInit {
 		if (
 			election.scope === ElectionScope.SEDE &&
 			election.sede &&
-			enrollment.course?.sede?.id !== election.sede.id
+			!instituteEnrollments.some(
+				(e) => e.course?.sede?.id === election.sede.id,
+			)
 		) {
 			return {
 				eligible: false,
@@ -710,8 +830,11 @@ export class ElectionsService implements OnModuleInit {
 		if (
 			election.scope === ElectionScope.GRADE_LEVEL &&
 			election.educationGradeLevel &&
-			enrollment.course?.educationGradeLevel?.id !==
-				election.educationGradeLevel.id
+			!instituteEnrollments.some(
+				(e) =>
+					e.course?.educationGradeLevel?.id ===
+					election.educationGradeLevel.id,
+			)
 		) {
 			return {
 				eligible: false,
@@ -724,7 +847,9 @@ export class ElectionsService implements OnModuleInit {
 				election.scope,
 			) &&
 			election.course &&
-			enrollment.course?.id !== election.course.id
+			!instituteEnrollments.some(
+				(e) => e.course?.id === election.course.id,
+			)
 		) {
 			return {
 				eligible: false,
@@ -798,10 +923,15 @@ export class ElectionsService implements OnModuleInit {
 		const now = new Date();
 		const eligibleList: Election[] = [];
 		for (const election of openElections) {
-			if (election.closesAt && now > election.closesAt) continue;
+			if (election.closesAt && now > election.closesAt) {
+				console.log(`[Elections] election ${election.id} skipped: closesAt (${election.closesAt}) < now`);
+				continue;
+			}
 			const check = await this.checkVoterEligibility(election, user);
 			if (check.eligible) {
 				eligibleList.push(election);
+			} else {
+				console.log(`[Elections] user ${user.id} not eligible for election ${election.id} (${election.scope}): ${check.reason}`);
 			}
 		}
 		return eligibleList;
@@ -1054,6 +1184,12 @@ export class ElectionsService implements OnModuleInit {
 			topCandidate?.studentId &&
 			topCandidate.votes > 0
 		) {
+			// Garantizar que no quede ningún rol previo activo ligado a esta elección
+			await this.governanceRoleRepo.update(
+				{ sourceElection: { id: election.id }, active: true },
+				{ active: false },
+			);
+
 			assignedRole = await this.governanceRoleRepo.save(
 				this.governanceRoleRepo.create({
 					user: { id: topCandidate.studentId } as User,

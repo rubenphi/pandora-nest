@@ -363,4 +363,153 @@ export class AttendanceService {
 			students: Array.from(byStudent.values()),
 		};
 	}
+
+	async getMonthlySheet(
+		courseId: number,
+		year: number,
+		month: number,
+		areaId: number | undefined,
+		user: User,
+	) {
+		if (!courseId || !year || !month || month < 1 || month > 12) {
+			throw new BadRequestException('courseId, year y month (1-12) son obligatorios');
+		}
+		const course = await this.courseRepo.findOne({
+			where: { id: Number(courseId) },
+			relations: ['institute', 'users', 'users.user'],
+		});
+		if (!course) {
+			throw new NotFoundException('Curso no encontrado');
+		}
+		if (
+			user?.rol !== Role.Admin &&
+			user?.institute?.id !== course.institute?.id
+		) {
+			throw new ForbiddenException('No autorizado para este curso');
+		}
+
+		const mm = String(month).padStart(2, '0');
+		const prefix = `${year}-${mm}-`;
+		const daysInMonth = new Date(year, month, 0).getDate();
+		const days = Array.from({ length: daysInMonth }, (_, i) => {
+			const day = i + 1;
+			const dd = String(day).padStart(2, '0');
+			const dateStr = `${prefix}${dd}`;
+			const weekday = new Date(year, month - 1, day).getDay();
+			return {
+				day,
+				date: dateStr,
+				weekday,
+				isWeekend: weekday === 0 || weekday === 6,
+			};
+		});
+
+		const sessions = await this.sessionRepo.find({
+			where: {
+				course: { id: course.id },
+				year: Number(year),
+			},
+			relations: [
+				'records',
+				'records.student',
+				'lesson',
+				'lesson.area',
+			],
+		});
+
+		const areaMap = new Map<number, { id: number; name: string }>();
+		for (const s of sessions) {
+			const a = s.lesson?.area;
+			if (a?.id && !areaMap.has(a.id)) {
+				areaMap.set(a.id, { id: a.id, name: a.name });
+			}
+		}
+
+		const studentMap = new Map<
+			number,
+			{
+				studentId: number;
+				name: string;
+				lastName: string;
+				fullName: string;
+				cells: Record<number, { status: AttendanceStatus; count: number }>;
+				totals: { absent: number; late: number; excused: number; present: number };
+			}
+		>();
+
+		for (const utc of course.users || []) {
+			if (utc.year !== Number(year) || utc.rol !== 'student' || !utc.active) continue;
+			const st = utc.user;
+			if (!st?.id) continue;
+			studentMap.set(st.id, {
+				studentId: st.id,
+				name: st.name || '',
+				lastName: st.lastName || '',
+				fullName: `${st.lastName || ''} ${st.name || ''}`.trim() || `Estudiante ${st.id}`,
+				cells: {},
+				totals: { absent: 0, late: 0, excused: 0, present: 0 },
+			});
+		}
+
+		const priority: Record<AttendanceStatus, number> = {
+			[AttendanceStatus.ABSENT]: 5,
+			[AttendanceStatus.LATE]: 4,
+			[AttendanceStatus.EARLY_EXIT]: 3,
+			[AttendanceStatus.EXCUSED]: 2,
+			[AttendanceStatus.PRESENT]: 1,
+		};
+
+		for (const session of sessions) {
+			const dateStr = String(session.date || '').slice(0, 10);
+			if (!dateStr.startsWith(prefix)) continue;
+			if (areaId && session.lesson?.area?.id !== Number(areaId)) continue;
+			const day = Number(dateStr.slice(8, 10));
+			if (!day || day < 1 || day > daysInMonth) continue;
+
+			for (const record of session.records || []) {
+				const st = record.student;
+				if (!st?.id) continue;
+				if (!studentMap.has(st.id)) {
+					studentMap.set(st.id, {
+						studentId: st.id,
+						name: st.name || '',
+						lastName: st.lastName || '',
+						fullName: `${st.lastName || ''} ${st.name || ''}`.trim() || `Estudiante ${st.id}`,
+						cells: {},
+						totals: { absent: 0, late: 0, excused: 0, present: 0 },
+					});
+				}
+				const row = studentMap.get(st.id)!;
+				if (record.status === AttendanceStatus.ABSENT) row.totals.absent += 1;
+				else if (record.status === AttendanceStatus.LATE) row.totals.late += 1;
+				else if (record.status === AttendanceStatus.EXCUSED) row.totals.excused += 1;
+				else if (record.status === AttendanceStatus.PRESENT) row.totals.present += 1;
+
+				const prev = row.cells[day];
+				if (!prev || priority[record.status] > priority[prev.status]) {
+					row.cells[day] = {
+						status: record.status,
+						count: (prev?.count || 0) + 1,
+					};
+				} else {
+					prev.count += 1;
+				}
+			}
+		}
+
+		const students = Array.from(studentMap.values()).sort((a, b) =>
+			a.fullName.localeCompare(b.fullName, 'es'),
+		);
+
+		return {
+			courseId: course.id,
+			courseName: course.name,
+			year: Number(year),
+			month: Number(month),
+			areaId: areaId ? Number(areaId) : null,
+			areas: Array.from(areaMap.values()).sort((a, b) => a.name.localeCompare(b.name, 'es')),
+			days,
+			students,
+		};
+	}
 }

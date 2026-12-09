@@ -89,6 +89,62 @@ export class CreateElectionDto {
 	closesAt?: string;
 }
 
+export class UpdateElectionDto {
+	@IsOptional()
+	@IsString()
+	title?: string;
+
+	@IsOptional()
+	@IsString()
+	description?: string;
+
+	@IsOptional()
+	@Type(() => Number)
+	@IsInt()
+	year?: number;
+
+	@IsOptional()
+	@IsEnum(ElectionScope)
+	scope?: ElectionScope;
+
+	@IsOptional()
+	@IsBoolean()
+	isOfficialRole?: boolean;
+
+	@IsOptional()
+	@Type(() => Number)
+	@IsInt()
+	roleCatalogId?: number;
+
+	@IsOptional()
+	@Type(() => Number)
+	@IsInt()
+	instituteId?: number;
+
+	@IsOptional()
+	@Type(() => Number)
+	@IsInt()
+	sedeId?: number;
+
+	@IsOptional()
+	@Type(() => Number)
+	@IsInt()
+	educationGradeLevelId?: number;
+
+	@IsOptional()
+	@Type(() => Number)
+	@IsInt()
+	courseId?: number;
+
+	@IsOptional()
+	@IsBoolean()
+	allowBlankVote?: boolean;
+
+	@IsOptional()
+	@IsDateString()
+	closesAt?: string | null;
+}
+
 export class AddCandidateDto {
 	@IsOptional()
 	@Type(() => Number)

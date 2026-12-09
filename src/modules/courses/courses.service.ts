@@ -24,7 +24,7 @@ import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
 import { Role } from '../auth/roles.decorator';
 import { AddUserToCourseDto } from './dto/add-user.dto';
-import { UserToCourse } from '../users/userToCourse.entity';
+import { EnrollmentStatus, UserToCourse } from '../users/userToCourse.entity';
 import { RemoveUserFromCourseDto } from './dto/remove-users.dto';
 import { QueryUsersOfCourseDto } from './dto/query-user.dto';
 import { UserToGroup } from '../users/userToGroup.entity';
@@ -1111,6 +1111,9 @@ export class CoursesService {
 				// Update the existing assignment
 				existingAssignment.active = userToAdd.active;
 				existingAssignment.rol = userToAdd.rol;
+				if (userToAdd.active) {
+					existingAssignment.enrollmentStatus = EnrollmentStatus.MATRICULADO;
+				}
 				await this.userToCourseRepository.save(existingAssignment);
 			} else {
 				// Create a new assignment

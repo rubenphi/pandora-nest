@@ -55,6 +55,28 @@ export class AttendanceController {
 
 	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
 	@Auth()
+	@Get('monthly-sheet')
+	@ApiOperation({
+		summary: 'Planilla mensual de inasistencias por curso, mes y área opcional',
+	})
+	getMonthlySheet(
+		@Query('courseId') courseId: number,
+		@Query('year') year: number,
+		@Query('month') month: number,
+		@Query('areaId') areaId: number | undefined,
+		@User() user: UserEntity,
+	) {
+		return this.attendanceService.getMonthlySheet(
+			Number(courseId),
+			Number(year),
+			Number(month),
+			areaId ? Number(areaId) : undefined,
+			user,
+		);
+	}
+
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
+	@Auth()
 	@Get('sessions/:id')
 	@ApiOperation({ summary: 'Obtener una sesión de asistencia por ID' })
 	findOne(@Param('id', ParseIntPipe) id: number) {

@@ -23,6 +23,7 @@ import { UpdateSheetStudentDto } from './dto/update-sheet-student.dto';
 import { AnnualReportQueryDto } from './dto/annual-report-query.dto';
 import { PeriodSummaryQueryDto } from './dto/period-summary-query.dto';
 import { SabanaQueryDto } from './dto/sabana-query.dto';
+import { RankingsQueryDto } from './dto/rankings-query.dto';
 import { UpdateEnrollmentStatusDto } from './dto/update-enrollment-status.dto';
 
 @ApiTags('Period Reports')
@@ -101,6 +102,13 @@ export class PeriodReportsController {
 	@Get('sabana')
 	getSabana(@Query() dto: SabanaQueryDto, @User() user: UserEntity) {
 		return this.service.getSabanaReport(dto, user);
+	}
+
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
+	@Auth()
+	@Get('rankings')
+	getRankings(@Query() dto: RankingsQueryDto, @User() user: UserEntity) {
+		return this.service.getRankingsReport(dto, user);
 	}
 
 	@Auth()

@@ -26,6 +26,7 @@ const mockRepo = () => ({
 	findOne: jest.fn(),
 	find: jest.fn(),
 	count: jest.fn(),
+	update: jest.fn(),
 	delete: jest.fn(),
 	create: jest.fn((v) => v),
 	save: jest.fn(async (v) => ({ id: 1, ...v })),
@@ -155,9 +156,11 @@ describe('ElectionsService', () => {
 			institute: { id: 1 },
 			candidates: [{ id: 100, active: true, isBlankVote: false }],
 		});
-		userToCourseRepo.findOne.mockResolvedValue({
-			course: { institute: { id: 1 } },
-		});
+		userToCourseRepo.find.mockResolvedValue([
+			{
+				course: { institute: { id: 1 } },
+			},
+		]);
 		candidateRepo.findOne.mockResolvedValue({
 			id: 100,
 			active: true,
@@ -182,9 +185,11 @@ describe('ElectionsService', () => {
 			course: { id: 10 },
 			candidates: [{ id: 101, active: true, isBlankVote: false }],
 		});
-		userToCourseRepo.findOne.mockResolvedValue({
-			course: { id: 20, institute: { id: 1 } },
-		});
+		userToCourseRepo.find.mockResolvedValue([
+			{
+				course: { id: 20, institute: { id: 1 } },
+			},
+		]);
 
 		await expect(
 			service.castVirtualVote(9, { candidateId: 101 }, student),

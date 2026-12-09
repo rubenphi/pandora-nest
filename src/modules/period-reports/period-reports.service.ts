@@ -54,6 +54,7 @@ import { UpdateSheetStudentDto } from './dto/update-sheet-student.dto';
 import { AnnualReportQueryDto } from './dto/annual-report-query.dto';
 import { PeriodSummaryQueryDto } from './dto/period-summary-query.dto';
 import { SabanaQueryDto } from './dto/sabana-query.dto';
+import { RankingsQueryDto } from './dto/rankings-query.dto';
 import { UpdateEnrollmentStatusDto } from './dto/update-enrollment-status.dto';
 import {
 	asignarPuestos,
@@ -851,7 +852,7 @@ export class PeriodReportsService {
 		studentDocumentType?: string | null;
 		studentCode?: string | null;
 		sede?: string | null;
-		areas: Array<{ areaId?: number; areaName: string; average: number | null; teacherName?: string | null; weeklyHours?: number | null; fall?: number | null; observation?: string | null; fromSnapshot: boolean; autoCreated?: boolean }>;
+		areas: Array<{ areaId?: number; areaName: string; average: number | null; remedialGrade?: number | null; teacherName?: string | null; weeklyHours?: number | null; fall?: number | null; observation?: string | null; fromSnapshot: boolean; autoCreated?: boolean }>;
 		generalAverage: number | null;
 		lateCount: number | null;
 		generatedAt: Date;
@@ -1080,11 +1081,13 @@ export class PeriodReportsService {
 		for (const [indice, area] of report.areas.entries()) {
 			const docente = this.safeText(area.teacherName);
 			const obsText = this.safeText(area.observation);
+			const hasRemedial = area.remedialGrade != null && Number.isFinite(Number(area.remedialGrade));
 			doc.setFont('helvetica', 'normal');
 			doc.setFontSize(6.1);
 			const obsLines: string[] = obsText ? doc.splitTextToSize(obsText, cols[0].w - 4) : [];
 			const headerOffset = docente ? 6.2 : 4.2;
-			const rowH = Math.max(6.6, headerOffset + (obsLines.length ? obsLines.length * 2.7 + 1.4 : 0));
+			const baseMinH = hasRemedial ? 8.8 : 6.6;
+			const rowH = Math.max(baseMinH, headerOffset + (obsLines.length ? obsLines.length * 2.7 + 1.4 : 0));
 			ensureSpace(rowH);
 			if (indice % 2 === 1) {
 				doc.setFillColor(...superficie);
@@ -1094,7 +1097,8 @@ export class PeriodReportsService {
 			doc.setLineWidth(0.1);
 			doc.line(m, y + rowH, m + contentW, y + rowH);
 			const avg = area.average;
-			const perf = resolvePerformanceLevel(avg, report.academicConfig, report.year);
+			const effectiveAvg = hasRemedial ? Number(area.remedialGrade) : avg;
+			const perf = resolvePerformanceLevel(effectiveAvg, report.academicConfig, report.year);
 			const esBajo = perf?.key === 'bajo';
 			doc.setFont('helvetica', 'bold');
 			doc.setFontSize(7.8);
@@ -1120,7 +1124,7 @@ export class PeriodReportsService {
 			const values = [
 				area.fall == null ? '-' : String(area.fall),
 				area.weeklyHours == null ? '-' : String(area.weeklyHours),
-				avg == null ? '-' : Number(avg).toFixed(1),
+				effectiveAvg == null ? '-' : Number(effectiveAvg).toFixed(1),
 				perf?.shortLabel || '-',
 			];
 			const cellTextY = y + Math.min(rowH / 2 + 1, 4.6);
@@ -1128,6 +1132,26 @@ export class PeriodReportsService {
 				const cx = m + cols.slice(0, i).reduce((s, cc) => s + cc.w, 0);
 				const col = cols[i];
 				const centro = cx + col.w / 2;
+				if (i === 3 && hasRemedial) {
+					const remY = y + 3.6;
+					const subY = y + 6.9;
+					if (esBajo && perf) {
+						const { fondo, texto } = parDesempeno(perf.color);
+						doc.setFillColor(...fondo);
+						doc.roundedRect(cx + 0.8, y + 0.8, col.w - 1.6, 4.2, 1.4, 1.4, 'F');
+						doc.setTextColor(...texto);
+					} else {
+						doc.setTextColor(15, 23, 42);
+					}
+					doc.setFont('helvetica', 'bold');
+					doc.setFontSize(7.6);
+					doc.text(values[i - 1], centro, remY, { align: 'center', maxWidth: col.w - 2 });
+					doc.setFont('helvetica', 'normal');
+					doc.setFontSize(5.2);
+					doc.setTextColor(...apagado);
+					doc.text('Nivelación', centro, subY, { align: 'center', maxWidth: col.w - 1.2 });
+					continue;
+				}
 				if (i === 3 && esBajo && perf) {
 					const { fondo, texto } = parDesempeno(perf.color);
 					doc.setFillColor(...fondo);
@@ -1504,6 +1528,7 @@ export class PeriodReportsService {
 		}
 		const sheetPersonalMaps = new Map<number, Map<number, string>>();
 		const sheetStudentCodes = new Map<string, { c1: number | null; c2: number | null }>();
+		const sheetStudentRemedials = new Map<string, number | null>();
 		for (const sh of sheets) {
 			const aId = sh.area?.id;
 			if (!aId) continue;
@@ -1520,6 +1545,12 @@ export class PeriodReportsService {
 					c1: st.judgmentCode ?? null,
 					c2: st.judgmentCode2 ?? null,
 				});
+				sheetStudentRemedials.set(
+					`${aId}:${st.student.id}`,
+					st.remedialGrade == null || !Number.isFinite(Number(st.remedialGrade))
+						? null
+						: Number(st.remedialGrade),
+				);
 			}
 		}
 		const normalizeObsSentence = (txt: string) => {
@@ -1558,10 +1589,12 @@ export class PeriodReportsService {
 			const studentAttendance = attendanceByStudent.get(student.id);
 			const areaRows = areas.map((area) => {
 				const avg = areaAverages.get(area.id)?.get(student.id) ?? null;
+				const remedialGrade = sheetStudentRemedials.get(`${area.id}:${student.id}`) ?? null;
 				return {
 					areaId: area.id,
 					areaName: area.name,
 					average: avg,
+					remedialGrade,
 					teacherName: area.teacherName,
 					weeklyHours: weeklyHoursByArea.get(area.id) ?? null,
 					fall: attendanceSummary.hasLessonSessions
@@ -3186,6 +3219,81 @@ export class PeriodReportsService {
 				totalPlanillasFaltantes,
 				promedioGeneral,
 			},
+		};
+	}
+
+	async getRankingsReport(dto: RankingsQueryDto, user: User) {
+		const sabana = await this.getSabanaReport(dto, user);
+		const targetAreaId = dto.areaId ? Number(dto.areaId) : null;
+		const includePartial = Boolean(dto.includePartial);
+
+		const candidatos = (sabana.students || [])
+			.filter((s: any) => !s.excluido)
+			.map((s: any) => {
+				let score: number | null = null;
+				if (targetAreaId) {
+					const cell = s.areas?.[targetAreaId] ?? s.areas?.[String(targetAreaId)];
+					score = cell?.nota != null && Number.isFinite(Number(cell.nota)) ? round2(Number(cell.nota)) : null;
+				} else {
+					const raw = includePartial ? (s.promedio ?? s.promedioParcial) : s.promedio;
+					score = raw != null && Number.isFinite(Number(raw)) ? round2(Number(raw)) : null;
+				}
+				return { student: s, score };
+			})
+			.filter((item) => item.score !== null) as Array<{ student: any; score: number }>;
+
+		const puestosMap = asignarPuestos(
+			candidatos.map((c) => ({ studentId: Number(c.student.id), promedio: c.score })),
+		);
+
+		const rankings = candidatos
+			.map((c) => {
+				const s = c.student;
+				const perf = resolvePerformanceLevel(c.score, undefined, dto.year);
+				return {
+					puesto: puestosMap.get(Number(s.id)) ?? null,
+					studentId: Number(s.id),
+					nombre: s.nombre,
+					documento: s.documento ?? null,
+					cursoId: s.cursoId,
+					curso: s.curso,
+					sede: s.sede ?? null,
+					promedio: c.score,
+					esParcial: !targetAreaId && s.promedio == null && s.promedioParcial != null,
+					areasPerdidas: s.areasPerdidas ?? 0,
+					notasFaltantes: s.notasFaltantes ?? 0,
+					desempeno: s.promedioDesempeno ?? (perf ? {
+						key: perf.key,
+						label: perf.label,
+						shortLabel: perf.shortLabel,
+						color: perf.color,
+					} : null),
+					estado: s.notasFaltantes > 0 ? 'Incompleto' : 'Completo',
+				};
+			})
+			.sort((a, b) => {
+				const pa = a.puesto ?? 999999;
+				const pb = b.puesto ?? 999999;
+				if (pa !== pb) return pa - pb;
+				return String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es');
+			});
+
+		const limit = dto.limit && dto.limit > 0 ? Number(dto.limit) : null;
+		const items = limit ? rankings.slice(0, limit) : rankings;
+
+		return {
+			instituteId: sabana.instituteId,
+			instituteName: sabana.instituteName,
+			year: sabana.year,
+			mode: sabana.mode,
+			period: sabana.period,
+			periods: sabana.periods,
+			areaId: targetAreaId,
+			columns: sabana.columns,
+			escalaDesempeno: sabana.escalaDesempeno,
+			totalRanked: rankings.length,
+			rankings: items,
+			summary: sabana.summary,
 		};
 	}
 }

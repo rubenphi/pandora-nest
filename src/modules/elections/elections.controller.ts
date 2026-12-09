@@ -21,6 +21,7 @@ import {
 	ImportOmrBatchDto,
 	QueryElectionsDto,
 	UpdateCandidateDto,
+	UpdateElectionDto,
 	UpdateElectionScheduleDto,
 } from './dto';
 import { ElectionsService } from './elections.service';
@@ -245,6 +246,24 @@ export class ElectionsController {
 		Role.DirectorCurso,
 	)
 	@Auth()
+	@Patch(':id')
+	@ApiOperation({ summary: 'Editar datos de una elección antes de cerrarla' })
+	update(
+		@Param('id', ParseIntPipe) id: number,
+		@Body() dto: UpdateElectionDto,
+		@User() user: UserEntity,
+	) {
+		return this.electionsService.updateElection(id, dto, user);
+	}
+
+	@Roles(
+		Role.Admin,
+		Role.Director,
+		Role.Coordinator,
+		Role.Teacher,
+		Role.DirectorCurso,
+	)
+	@Auth()
 	@Patch(':id/open')
 	@ApiOperation({ summary: 'Abrir elección para votación' })
 	open(
@@ -252,6 +271,23 @@ export class ElectionsController {
 		@User() user: UserEntity,
 	) {
 		return this.electionsService.openElection(id, user);
+	}
+
+	@Roles(
+		Role.Admin,
+		Role.Director,
+		Role.Coordinator,
+		Role.Teacher,
+		Role.DirectorCurso,
+	)
+	@Auth()
+	@Patch(':id/reopen')
+	@ApiOperation({ summary: 'Reabrir una elección cerrada por error' })
+	reopen(
+		@Param('id', ParseIntPipe) id: number,
+		@User() user: UserEntity,
+	) {
+		return this.electionsService.reopenElection(id, user);
 	}
 
 	@Roles(

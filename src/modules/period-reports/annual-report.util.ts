@@ -87,12 +87,12 @@ export function asignarPuestos<T extends RankableStudent>(estudiantes: T[]): Map
 		.map((e) => ({ studentId: e.studentId, promedio2: round2(Number(e.promedio)) }))
 		.sort((a, b) => b.promedio2 - a.promedio2);
 
+	let puestoActual = 0;
 	conPromedio.forEach((estudiante, indice) => {
 		if (indice === 0 || estudiante.promedio2 !== conPromedio[indice - 1].promedio2) {
-			puestos.set(estudiante.studentId, indice + 1);
-		} else {
-			puestos.set(estudiante.studentId, puestos.get(conPromedio[indice - 1].studentId) as number);
+			puestoActual += 1;
 		}
+		puestos.set(estudiante.studentId, puestoActual);
 	});
 
 	return puestos;
