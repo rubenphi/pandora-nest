@@ -5,6 +5,8 @@ import {
 	JoinColumn,
 	ManyToOne,
 	PrimaryGeneratedColumn,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { Quiz } from './quiz.entity';
 import { User } from '../users/user.entity';
@@ -47,4 +49,16 @@ export class QuizScan {
 
 	@CreateDateColumn()
 	createdAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

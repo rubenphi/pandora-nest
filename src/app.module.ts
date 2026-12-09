@@ -36,6 +36,7 @@ import { PeriodReportsModule } from './modules/period-reports/period-reports.mod
 import { SedesModule } from './modules/sedes/sedes.module';
 import { EducationLevelsModule } from './modules/education-levels/education-levels.module';
 import { ElectionsModule } from './modules/elections/elections.module';
+import { SyncModule } from './modules/sync/sync.module';
 import { entities } from './database/entities';
 import { getDataDir, isValidSqlite } from './common/utils/paths.util';
 import { AppInitializerService } from './database/app-initializer.service';
@@ -47,6 +48,9 @@ import { AddInstituteNameOrder1796400000000 } from './database/migrations/179640
 import { AddEducationLevelsAndCourseGrade1796500000000 } from './database/migrations/1796500000000-AddEducationLevelsAndCourseGrade';
 import { AddElectionsTables1796600000000 } from './database/migrations/1796600000000-AddElectionsTables';
 import { AddCandidatePartyColumns1796700000000 } from './database/migrations/1796700000000-AddCandidatePartyColumns';
+import { AddSyncMetadataColumns1796800000000 } from './database/migrations/1796800000000-AddSyncMetadataColumns';
+import { EnsureSyncInfraTables1796800000001 } from './database/migrations/1796800000001-EnsureSyncInfraTables';
+import { AddInstituteIdToSyncFileManifest1796800000002 } from './database/migrations/1796800000002-AddInstituteIdToSyncFileManifest';
 
 @Module({
 	imports: [
@@ -91,19 +95,33 @@ import { AddCandidatePartyColumns1796700000000 } from './database/migrations/179
 							AddEducationLevelsAndCourseGrade1796500000000,
 							AddElectionsTables1796600000000,
 							AddCandidatePartyColumns1796700000000,
+							AddSyncMetadataColumns1796800000000,
+							EnsureSyncInfraTables1796800000001,
+							AddInstituteIdToSyncFileManifest1796800000002,
 						],
 						migrationsRun: true,
 					};
 				}
 
+				const databaseUrl = configService.get<string>('DATABASE_URL') || process.env.DATABASE_URL;
+				const useSsl =
+					(configService.get<string>('DB_SSL') || process.env.DB_SSL || '').toLowerCase() === 'true' ||
+					Boolean(databaseUrl && databaseUrl.includes('sslmode=require'));
+
 				return {
 					type: 'postgres',
-					host: configService.get<string>('DB_HOST'),
-					database: configService.get<string>('DB_NAME'),
-					username: configService.get<string>('DB_USER'),
-					password: configService.get<string>('DB_PASSWORD'),
-					port: parseInt(configService.get<string>('DB_PORT'), 10) || 5432,
-					synchronize: true,
+					...(databaseUrl
+						? { url: databaseUrl }
+						: {
+								host: configService.get<string>('DB_HOST'),
+								database: configService.get<string>('DB_NAME'),
+								username: configService.get<string>('DB_USER'),
+								password: configService.get<string>('DB_PASSWORD'),
+								port: parseInt(configService.get<string>('DB_PORT'), 10) || 5432,
+						  }),
+					...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+					synchronize:
+						(configService.get<string>('DB_SYNCHRONIZE') || process.env.DB_SYNCHRONIZE || 'true').toLowerCase() === 'true',
 					dropSchema: false,
 					entities,
 					migrations: [
@@ -111,9 +129,12 @@ import { AddCandidatePartyColumns1796700000000 } from './database/migrations/179
 						AddEducationLevelsAndCourseGrade1796500000000,
 						AddElectionsTables1796600000000,
 						AddCandidatePartyColumns1796700000000,
+						AddSyncMetadataColumns1796800000000,
+						EnsureSyncInfraTables1796800000001,
+						AddInstituteIdToSyncFileManifest1796800000002,
 					],
 					migrationsRun: true,
-					retryAttempts: 2,
+					retryAttempts: 3,
 					retryDelay: 2000,
 				};
 			},
@@ -149,6 +170,7 @@ import { AddCandidatePartyColumns1796700000000 } from './database/migrations/179
 		SedesModule,
 		EducationLevelsModule,
 		ElectionsModule,
+		SyncModule,
 		TypeOrmModule.forFeature([User, Institute, SurveyTemplate]),
 	],
 	providers: [AppInitializerService],

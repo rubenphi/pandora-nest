@@ -7,6 +7,7 @@ import {
 	OneToMany,
 	ManyToOne,
 	JoinColumn,
+	DeleteDateColumn,
 } from 'typeorm';
 import { Answer } from '../answers/answer.entity';
 import { Area } from '../areas/area.entity';
@@ -165,4 +166,13 @@ export class Institute {
 	createdAt: Date;
 	@UpdateDateColumn()
 	updatedAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

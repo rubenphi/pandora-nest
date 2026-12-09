@@ -2,8 +2,14 @@ import {
 	Injectable,
 	BadRequestException,
 	NotFoundException,
+	Optional,
 	StreamableFile,
 } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { createHash } from 'crypto';
+import { DataSource } from 'typeorm';
+import { SyncFileManifest } from '../sync/entities/sync-file-manifest.entity';
+import { CloudStorageService } from '../../common/services/cloud-storage.service';
 import { MulterModuleOptions } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname, join, basename } from 'path';
@@ -19,19 +25,165 @@ import {
 	statSync,
 } from 'fs';
 import { Response } from 'express';
-import { getUploadsDir, getDataDir } from '../../common/utils/paths.util';
+import {
+	getUploadsDir,
+	getInstituteUploadsDir,
+	getDataDir,
+} from '../../common/utils/paths.util';
+
+const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB solo para videos
+const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v']);
 
 @Injectable()
 export class FilesService {
+	constructor(
+		@Optional() @InjectDataSource() private readonly dataSource?: DataSource,
+		@Optional() private readonly cloudStorage?: CloudStorageService,
+	) {}
+
+	public isGcsEnabled(): boolean {
+		return Boolean(this.cloudStorage?.isGcsEnabled());
+	}
+
+	public async existsInStorage(relativePath: string): Promise<boolean> {
+		if (this.cloudStorage) {
+			return this.cloudStorage.exists(relativePath);
+		}
+		return existsSync(join(this.getUploadDir(), relativePath));
+	}
+
+	public getStorageReadStream(relativePath: string) {
+		if (this.cloudStorage) {
+			return this.cloudStorage.getReadStream(relativePath);
+		}
+		return createReadStream(join(this.getUploadDir(), relativePath));
+	}
+
 	getUploadDir(): string {
 		return getUploadsDir();
+	}
+
+	private isVideoFile(file: Express.Multer.File): boolean {
+		const ext = extname(file.originalname || file.filename || '').toLowerCase();
+		const mime = String(file.mimetype || '').toLowerCase();
+		return VIDEO_EXTS.has(ext) || mime.startsWith('video/');
+	}
+
+	/**
+	 * Aplica límite de tamaño únicamente a videos (25 MB).
+	 * No impone límites a PDFs, imágenes ni documentos.
+	 */
+	validateVideoSize(file: Express.Multer.File): void {
+		if (!file) return;
+		if (!this.isVideoFile(file)) return;
+
+		const size =
+			typeof file.size === 'number'
+				? file.size
+				: file.path && existsSync(file.path)
+					? statSync(file.path).size
+					: 0;
+
+		if (size > MAX_VIDEO_BYTES) {
+			if (file.path && existsSync(file.path)) {
+				try {
+					unlinkSync(file.path);
+				} catch (_) {}
+			}
+			throw new BadRequestException(
+				'El video supera el límite de 25 MB. Comprímelo antes de subirlo para que pueda reproducirse sin internet sin saturar el almacenamiento.',
+			);
+		}
+	}
+
+	/**
+	 * Valida tamaño si es video y deduplica el archivo por sha256 usando sync_file_manifest,
+	 * aislado por institución (uploads/inst_<instituteId>/).
+	 */
+	async processUploadedFile(
+		file: Express.Multer.File,
+		instituteId?: number | null,
+	): Promise<{ filename: string; url: string; deduplicated: boolean }> {
+		if (!file) {
+			throw new BadRequestException('Archivo no recibido.');
+		}
+		this.validateVideoSize(file);
+
+		const instId = instituteId ? Number(instituteId) : null;
+		const relPath = instId ? `inst_${instId}/${file.filename}` : file.filename;
+		const filePath = file.path || join(getInstituteUploadsDir(instId), file.filename);
+		if (!this.dataSource || !existsSync(filePath)) {
+			return {
+				filename: file.filename,
+				url: `files/uploads/${relPath}`,
+				deduplicated: false,
+			};
+		}
+
+		try {
+			const buf = readFileSync(filePath);
+			const sha256 = createHash('sha256').update(buf).digest('hex');
+			const manifestRepo = this.dataSource.getRepository(SyncFileManifest);
+
+			const existing = await manifestRepo.findOne({
+				where: instId ? { sha256, instituteId: instId } : { sha256 },
+			});
+			if (existing && existing.relativePath) {
+				const existingExists = this.cloudStorage
+					? await this.cloudStorage.exists(existing.relativePath)
+					: existsSync(join(this.getUploadDir(), existing.relativePath));
+				if (existingExists && existing.relativePath !== relPath) {
+					try {
+						unlinkSync(filePath);
+					} catch (_) {}
+					const existingName = basename(existing.relativePath);
+					return {
+						filename: existingName,
+						url: `files/uploads/${existing.relativePath.replace(/\\/g, '/')}`,
+						deduplicated: true,
+					};
+				}
+			}
+
+			if (this.cloudStorage?.isGcsEnabled()) {
+				await this.cloudStorage.uploadBuffer(
+					relPath,
+					buf,
+					file.mimetype || 'application/octet-stream',
+				);
+				try {
+					unlinkSync(filePath);
+				} catch (_) {}
+			}
+
+			await manifestRepo
+				.save(
+					manifestRepo.create({
+						instituteId: instId,
+						sha256,
+						relativePath: relPath,
+						filename: file.filename,
+						mimeType: file.mimetype || 'application/octet-stream',
+						size: buf.length,
+						uploadedToTarget: false,
+					}),
+				)
+				.catch(() => null);
+		} catch (_) {}
+
+		return {
+			filename: file.filename,
+			url: `files/uploads/${relPath}`,
+			deduplicated: false,
+		};
 	}
 
 	createMulterOptions(): MulterModuleOptions {
 		return {
 			storage: diskStorage({
-				destination: (req, file, cb) => {
-					cb(null, this.getUploadDir());
+				destination: (req: any, file, cb) => {
+					const instId = req?.user?.institute?.id || null;
+					cb(null, getInstituteUploadsDir(instId));
 				},
 				filename: (req, file, cb) => {
 					const randomName = Array(32)
@@ -44,16 +196,37 @@ export class FilesService {
 		};
 	}
 
-	getUploadedFileUrl(filename: string): string {
+	getUploadedFileUrl(filename: string, instituteId?: number | null): string {
+		if (instituteId) {
+			return `files/uploads/inst_${Number(instituteId)}/${filename}`;
+		}
 		return `files/uploads/${filename}`;
 	}
 
-	async deleteFile(filename: string): Promise<void> {
-		const filePath = join(this.getUploadDir(), filename);
-		try {
-			await unlink(filePath);
-		} catch (error) {
-			console.error(`Error deleting file ${filename}:`, error);
+	async deleteFile(filename: string, instituteId?: number | null): Promise<void> {
+		if (this.cloudStorage?.isGcsEnabled()) {
+			const rel = instituteId
+				? `inst_${Number(instituteId)}/${basename(filename)}`
+				: basename(filename);
+			await this.cloudStorage.deleteObject(rel);
+			return;
+		}
+		const candidates = instituteId
+			? [
+					join(getInstituteUploadsDir(instituteId), basename(filename)),
+					join(this.getUploadDir(), basename(filename)),
+				]
+			: [join(this.getUploadDir(), basename(filename))];
+
+		for (const filePath of candidates) {
+			if (existsSync(filePath)) {
+				try {
+					await unlink(filePath);
+					return;
+				} catch (error) {
+					console.error(`Error deleting file ${filename}:`, error);
+				}
+			}
 		}
 	}
 

@@ -9,6 +9,7 @@ import {
 	Query,
 } from '@nestjs/common';
 import { GradesService } from './grades.service';
+import { resolveUserInstituteId } from '../../common/utils/tenant.util';
 import { CreateGradeDto } from './dto/create-grade.dto';
 import { UpdateGradeDto } from './dto/update-grade.dto';
 import { QueryGradeDto } from './dto/query-grade.dto';
@@ -40,11 +41,10 @@ export class GradesController {
 	countGradesByYear(
 		@Query('instituteId') instituteId: number,
 		@Query('year') year: number,
+		@User() user: UserEntity,
 	) {
-		return this.gradesService.countGradesByYear(
-			Number(instituteId),
-			Number(year),
-		);
+		const validInstId = resolveUserInstituteId(user, instituteId);
+		return this.gradesService.countGradesByYear(validInstId, Number(year));
 	}
 
 	@Auth()

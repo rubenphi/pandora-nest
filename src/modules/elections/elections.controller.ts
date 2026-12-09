@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Auth, User } from 'src/common/decorators';
+import { resolveUserInstituteId } from '../../common/utils/tenant.util';
 import { Role, Roles } from '../auth/roles.decorator';
 import { User as UserEntity } from '../users/user.entity';
 import {
@@ -41,10 +42,12 @@ export class ElectionsController {
 	@Auth()
 	@Get('years')
 	@ApiOperation({ summary: 'Listar años disponibles con elecciones o cargos' })
-	getYears(@Query('instituteId') instituteId?: string) {
-		return this.electionsService.getAvailableYears(
-			instituteId ? Number(instituteId) : undefined,
-		);
+	getYears(
+		@User() user: UserEntity,
+		@Query('instituteId') instituteId?: string,
+	) {
+		const validInstId = resolveUserInstituteId(user, instituteId);
+		return this.electionsService.getAvailableYears(validInstId);
 	}
 
 	@Auth()
@@ -53,14 +56,16 @@ export class ElectionsController {
 		summary: 'Buscar estudiantes matriculados filtrando por sede, grado o curso',
 	})
 	searchStudents(
+		@User() user: UserEntity,
 		@Query('instituteId') instituteId?: string,
 		@Query('year') year?: string,
 		@Query('sedeId') sedeId?: string,
 		@Query('educationGradeLevelId') educationGradeLevelId?: string,
 		@Query('courseId') courseId?: string,
 	) {
+		const validInstId = resolveUserInstituteId(user, instituteId);
 		return this.electionsService.searchEligibleStudents({
-			instituteId: instituteId ? Number(instituteId) : undefined,
+			instituteId: validInstId,
 			year: year ? Number(year) : undefined,
 			sedeId: sedeId ? Number(sedeId) : undefined,
 			educationGradeLevelId: educationGradeLevelId
@@ -117,10 +122,12 @@ export class ElectionsController {
 	})
 	getInstituteRoles(
 		@Param('instituteId', ParseIntPipe) instituteId: number,
+		@User() user: UserEntity,
 		@Query('year') year?: string,
 	) {
+		const validInstId = resolveUserInstituteId(user, instituteId);
 		return this.electionsService.getInstituteGovernanceRoles(
-			instituteId,
+			validInstId,
 			year ? Number(year) : undefined,
 		);
 	}

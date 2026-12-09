@@ -5,6 +5,8 @@ import {
 	JoinColumn,
 	ManyToOne,
 	PrimaryGeneratedColumn,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { ElectionCandidate } from './election-candidate.entity';
 import { Election } from './election.entity';
@@ -45,4 +47,16 @@ export class ElectionBallot {
 
 	@CreateDateColumn()
 	castAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

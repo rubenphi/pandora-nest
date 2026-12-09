@@ -6,6 +6,7 @@ import {
 	JoinColumn,
 	CreateDateColumn,
 	UpdateDateColumn,
+	DeleteDateColumn,
 } from 'typeorm';
 import { AttendanceSession } from './attendance-session.entity';
 import { User } from '../users/user.entity';
@@ -54,4 +55,13 @@ export class AttendanceRecord {
 
 	@UpdateDateColumn()
 	updatedAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

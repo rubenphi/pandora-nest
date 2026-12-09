@@ -9,6 +9,7 @@ import {
 	BeforeUpdate,
 	JoinTable,
 	ManyToOne,
+	DeleteDateColumn,
 } from 'typeorm';
 import { Lesson } from 'src/modules/lessons/lesson.entity';
 import { UserToCourse } from './userToCourse.entity';
@@ -74,4 +75,13 @@ export class User {
 		}
 		this.password = await hash(this.password, 10);
 	}
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

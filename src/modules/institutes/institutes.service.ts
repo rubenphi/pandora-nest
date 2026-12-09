@@ -6,6 +6,9 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ILike, Not, Repository } from 'typeorm';
+import { existsSync, readdirSync, statSync } from 'fs';
+import { join } from 'path';
+import { getInstituteUploadsDir } from '../../common/utils/paths.util';
 
 import { Institute } from './institute.entity';
 import { Lesson } from '../lessons/lesson.entity';
@@ -56,6 +59,95 @@ export class InstitutesService {
 				throw new NotFoundException('Institute not found');
 			});
 		return institute;
+	}
+
+	private getFolderBytes(dir: string): number {
+		if (!existsSync(dir)) return 0;
+		let total = 0;
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const full = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				total += this.getFolderBytes(full);
+			} else if (entry.isFile()) {
+				total += statSync(full).size;
+			}
+		}
+		return total;
+	}
+
+	async getPlatformOverview() {
+		const institutes = await this.instituteRepository.find({
+			order: { id: 'ASC' },
+		});
+		const results = [];
+		for (const inst of institutes) {
+			const usersCount = await this.userRepository.count({
+				where: { institute: { id: inst.id } },
+			});
+			const instDir = getInstituteUploadsDir(inst.id);
+			const storageBytes = this.getFolderBytes(instDir);
+			results.push({
+				id: inst.id,
+				name: inst.name,
+				exist: inst.exist,
+				usersCount,
+				storageBytes,
+				storageMB: Math.round((storageBytes / (1024 * 1024)) * 100) / 100,
+			});
+		}
+		return results;
+	}
+
+	async createInstituteWithAdmin(
+		body: {
+			name: string;
+			adminName?: string;
+			adminLastName?: string;
+			adminEmail?: string;
+			adminCode?: string;
+			adminPassword?: string;
+		},
+		creator: User,
+	) {
+		if (!body?.name || !String(body.name).trim()) {
+			throw new BadRequestException('El nombre de la institución es requerido');
+		}
+		const { institute: _ignored, ...creatorClean } = creator as any;
+		const inst = this.instituteRepository.create({
+			name: String(body.name).trim(),
+			exist: true,
+			owner: creatorClean,
+		});
+		const savedInst = await this.instituteRepository.save(inst);
+		getInstituteUploadsDir(savedInst.id);
+
+		let adminUser: User | null = null;
+		if (body.adminCode && body.adminPassword) {
+			const existsCode = await this.userRepository.findOne({
+				where: { code: String(body.adminCode).trim() },
+			});
+			if (existsCode) {
+				throw new BadRequestException('Ya existe un usuario con ese código');
+			}
+			const newAdmin = this.userRepository.create({
+				name: body.adminName || 'Admin',
+				lastName: body.adminLastName || savedInst.name,
+				email: body.adminEmail || null,
+				code: String(body.adminCode).trim(),
+				document: String(body.adminCode).trim(),
+				password: String(body.adminPassword),
+				rol: Role.Admin,
+				exist: true,
+				institute: savedInst,
+			});
+			adminUser = await this.userRepository.save(newAdmin);
+			delete (adminUser as any).password;
+		}
+
+		return {
+			institute: savedInst,
+			admin: adminUser,
+		};
 	}
 
 	async createInstitute(

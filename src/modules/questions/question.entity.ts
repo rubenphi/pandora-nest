@@ -8,6 +8,7 @@ import {
 	OneToMany,
 	JoinColumn,
 	JoinTable,
+	DeleteDateColumn,
 } from 'typeorm';
 
 import { Quiz } from '../quizzes/quiz.entity';
@@ -50,4 +51,13 @@ export class Question {
 	createdAt: Date;
 	@UpdateDateColumn()
 	updatedAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

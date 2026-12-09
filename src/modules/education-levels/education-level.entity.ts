@@ -5,6 +5,7 @@ import {
 	CreateDateColumn,
 	UpdateDateColumn,
 	OneToMany,
+	DeleteDateColumn,
 } from 'typeorm';
 import { EducationGradeLevel } from './education-grade-level.entity';
 
@@ -33,4 +34,13 @@ export class EducationLevel {
 
 	@UpdateDateColumn()
 	updatedAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

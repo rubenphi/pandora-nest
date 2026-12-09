@@ -3,6 +3,8 @@ import {
 	PrimaryGeneratedColumn,
 	Column,
 	CreateDateColumn,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 
 /** Permiso derivado que sostiene el orden fijo tras consumir el código. */
@@ -25,4 +27,16 @@ export class FixedOrderGrant {
 
 	@CreateDateColumn()
 	createdAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

@@ -8,4 +8,6 @@ export enum Configuration {
 	DB_PORT = 'DB_PORT',
 	DB_TYPE = 'DB_TYPE',
 	HASH_KEY = 'HASH_KEY',
+	NODE_ROLE = 'NODE_ROLE',
+	DEVICE_ID = 'DEVICE_ID',
 }

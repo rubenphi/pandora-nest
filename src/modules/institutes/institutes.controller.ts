@@ -51,6 +51,22 @@ export class InstitutesController {
 	): Promise<Institute[]> {
 		return this.instituteService.getInstitutes(queryInstitute);
 	}
+	@Roles(Role.SuperAdmin)
+	@Auth()
+	@Get('platform/overview')
+	@ApiOperation({ summary: 'Platform overview of all institutes (SuperAdmin only)' })
+	getPlatformOverview() {
+		return this.instituteService.getPlatformOverview();
+	}
+
+	@Roles(Role.SuperAdmin)
+	@Auth()
+	@Post('platform/create')
+	@ApiOperation({ summary: 'Create institute and initial admin (SuperAdmin only)' })
+	createInstituteWithAdmin(@Body() body: any, @User() user: UserEntity) {
+		return this.instituteService.createInstituteWithAdmin(body, user);
+	}
+
 	@Auth()
 	@Get(':id')
 	@ApiOperation({ summary: 'Get an institute by id' })

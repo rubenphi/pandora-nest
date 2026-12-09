@@ -33,8 +33,8 @@ export class PollsController {
 	@Get()
 	@ApiOperation({ summary: 'Get all polls (optionally filtered by groupId)' })
 	@ApiResponse({ status: 200, description: 'Return polls.' })
-	findAll(@Query() query: QueryPollDto) {
-		return this.pollsService.findAll(query);
+	findAll(@Query() query: QueryPollDto, @User() user: UserEntity) {
+		return this.pollsService.findAll(query, user);
 	}
 
 	@Auth()
@@ -42,8 +42,8 @@ export class PollsController {
 	@ApiOperation({ summary: 'Get a poll by id' })
 	@ApiResponse({ status: 200, description: 'Return poll.' })
 	@ApiResponse({ status: 404, description: 'Poll not found.' })
-	findOne(@Param('id') id: number) {
-		return this.pollsService.findOne(id);
+	findOne(@Param('id') id: number, @User() user: UserEntity) {
+		return this.pollsService.findOne(id, user);
 	}
 
 	@Auth()
@@ -83,8 +83,8 @@ export class PollsController {
 	@ApiOperation({ summary: 'Get poll results (only available when poll is closed)' })
 	@ApiResponse({ status: 200, description: 'Return results.' })
 	@ApiResponse({ status: 403, description: 'Poll is still active.' })
-	getResults(@Param('id') id: number) {
-		return this.pollsService.getResults(id);
+	getResults(@Param('id') id: number, @User() user: UserEntity) {
+		return this.pollsService.getResults(id, user);
 	}
 
 	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)

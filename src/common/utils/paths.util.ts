@@ -157,6 +157,22 @@ export function getUploadsDir(): string {
 }
 
 /**
+ * Directorio de subidas aislado por institución: uploads/inst_<instituteId>
+ * Si no se especifica instituteId, devuelve la raíz de uploads/.
+ */
+export function getInstituteUploadsDir(instituteId?: number | null): string {
+	const base = getUploadsDir();
+	if (!instituteId || Number.isNaN(Number(instituteId))) {
+		return base;
+	}
+	const instDir = join(base, `inst_${Number(instituteId)}`);
+	if (!existsSync(instDir)) {
+		mkdirSync(instDir, { recursive: true });
+	}
+	return instDir;
+}
+
+/**
  * Directorio del frontend web estático (para servir a otros dispositivos vía navegador).
  */
 export function getWwwDir(): string | null {

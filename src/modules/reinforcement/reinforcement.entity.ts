@@ -7,6 +7,7 @@ import {
 	ManyToOne,
 	JoinColumn,
 	OneToMany,
+	DeleteDateColumn,
 } from 'typeorm';
 
 import { User } from '../users/user.entity';
@@ -62,4 +63,13 @@ export class Reinforcement {
 	@ManyToOne(() => Lesson)
 	@JoinColumn({ name: 'lessonId' })
 	lesson: Lesson;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

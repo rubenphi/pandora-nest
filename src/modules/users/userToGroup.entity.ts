@@ -6,6 +6,7 @@ import {
 	ManyToOne,
 	JoinColumn,
 	Column,
+	DeleteDateColumn,
 } from 'typeorm';
 import { Group } from '../groups/group.entity';
 import { User } from './user.entity';
@@ -30,4 +31,13 @@ export class UserToGroup {
 	updatedAt: Date;
 	@Column({ nullable: false, default: true })
 	active: boolean;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

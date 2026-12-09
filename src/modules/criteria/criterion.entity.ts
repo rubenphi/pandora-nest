@@ -5,6 +5,8 @@ import {
 	ManyToOne,
 	OneToMany,
 	PrimaryGeneratedColumn,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { Activity } from '../activities/activity.entity';
 import { Institute } from '../institutes/institute.entity';
@@ -30,4 +32,16 @@ export class Criterion {
 	@ManyToOne(() => Institute, (institute) => institute.criteria)
 	@JoinColumn({ name: 'instituteId' })
 	institute: Institute;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

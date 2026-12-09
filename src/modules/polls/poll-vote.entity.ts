@@ -5,6 +5,9 @@ import {
 	ManyToOne,
 	PrimaryGeneratedColumn,
 	Unique,
+	Column,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { Poll } from './poll.entity';
 import { PollOption } from './poll-option.entity';
@@ -36,4 +39,16 @@ export class PollVote {
 
 	@CreateDateColumn()
 	createdAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

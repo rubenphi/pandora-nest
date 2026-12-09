@@ -18,8 +18,9 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { createReadStream, existsSync } from 'fs';
 import { join, extname } from 'path';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
-import { Auth } from 'src/common/decorators';
+import { Auth, User } from 'src/common/decorators';
 import { Role, Roles } from '../auth/roles.decorator';
+import { User as UserEntity } from '../users/user.entity';
 import { FilesService } from './files.service';
 import { Response } from 'express';
 
@@ -46,13 +47,14 @@ export class FilesController {
 		stream.pipe(res);
 	}
 
+	@Auth()
 	@Post('upload')
 	@UseInterceptors(FileInterceptor('file'))
-	uploadFile(@UploadedFile() file: Express.Multer.File) {
-		return {
-			filename: file.filename,
-			url: this.filesService.getUploadedFileUrl(file.filename),
-		};
+	async uploadFile(
+		@UploadedFile() file: Express.Multer.File,
+		@User() user: UserEntity,
+	) {
+		return this.filesService.processUploadedFile(file, user?.institute?.id);
 	}
 
 	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
@@ -65,17 +67,27 @@ export class FilesController {
 	})
 	@ApiResponse({ status: 400, description: 'No file was sent.' })
 	@UseInterceptors(FilesInterceptor('files'))
-	uploadFiles(
+	async uploadFiles(
 		@UploadedFiles() files: Express.Multer.File[],
-	): { originalname: string; filename: string; url: string }[] {
+		@User() user: UserEntity,
+	): Promise<{ originalname: string; filename: string; url: string; deduplicated: boolean }[]> {
 		if (!files || files.length === 0) {
 			throw new BadRequestException('Debe enviar al menos un archivo.');
 		}
-		return files.map((file) => ({
-			originalname: file.originalname,
-			filename: file.filename,
-			url: this.filesService.getUploadedFileUrl(file.filename),
-		}));
+		const results: { originalname: string; filename: string; url: string; deduplicated: boolean }[] = [];
+		for (const file of files) {
+			const processed = await this.filesService.processUploadedFile(
+				file,
+				user?.institute?.id,
+			);
+			results.push({
+				originalname: file.originalname,
+				filename: processed.filename,
+				url: processed.url,
+				deduplicated: processed.deduplicated,
+			});
+		}
+		return results;
 	}
 
 	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
@@ -144,6 +156,44 @@ export class FilesController {
 		@Res({ passthrough: true }) res: Response,
 	): StreamableFile {
 		return this.filesService.getSurveyScanStream(id, name, res);
+	}
+
+	@Get('uploads/inst_:instituteId/:name')
+	async getInstituteFile(
+		@Param('instituteId') instituteId: string,
+		@Param('name') name: string,
+		@Res({ passthrough: true }) res: Response,
+	): Promise<StreamableFile> {
+		const safeInst = Number(instituteId);
+		if (Number.isNaN(safeInst)) {
+			throw new NotFoundException('Institución inválida');
+		}
+		const safeName = name.replace(/[/\\]/g, '');
+		const relPath = `inst_${safeInst}/${safeName}`;
+		const filePath = join(this.filesService.getUploadDir(), relPath);
+		const existsLocally = existsSync(filePath);
+		const existsRemotely =
+			!existsLocally && (await this.filesService.existsInStorage(relPath));
+
+		if (!existsLocally && !existsRemotely) {
+			throw new NotFoundException(`The file ${name} does not exist`);
+		}
+		const fileExtension = extname(safeName).toLowerCase();
+		const isPdf = fileExtension === '.pdf';
+		const isImg = ['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(fileExtension);
+		res.set({
+			'Content-Type': isPdf
+				? 'application/pdf'
+				: isImg
+					? `image/${fileExtension.replace('.', '') === 'jpg' ? 'jpeg' : fileExtension.replace('.', '')}`
+					: 'application/octet-stream',
+			'Content-Disposition': `${isPdf || isImg ? 'inline' : 'attachment'}; filename="${safeName}"`,
+		});
+		return new StreamableFile(
+			existsLocally
+				? createReadStream(filePath)
+				: this.filesService.getStorageReadStream(relPath),
+		);
 	}
 
 	@Get('uploads/:name')
@@ -242,10 +292,15 @@ export class FilesController {
 		}
 	}
 
+	@Auth()
 	@Delete('uploads/:name')
-	async deleteFile(@Param('name') name: string, @Res() res: Response) {
+	async deleteFile(
+		@Param('name') name: string,
+		@User() user: UserEntity,
+		@Res() res: Response,
+	) {
 		try {
-			await this.filesService.deleteFile(name);
+			await this.filesService.deleteFile(name, user?.institute?.id);
 			return res.status(HttpStatus.NO_CONTENT).send();
 		} catch (error) {
 			throw new NotFoundException(`Failed to delete file ${name}.`);

@@ -6,6 +6,7 @@ import {
 	JoinColumn,
 	CreateDateColumn,
 	UpdateDateColumn,
+	DeleteDateColumn,
 } from 'typeorm';
 import { User } from './user.entity';
 
@@ -34,4 +35,13 @@ export class UserGuardian {
 
 	@UpdateDateColumn()
 	updatedAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

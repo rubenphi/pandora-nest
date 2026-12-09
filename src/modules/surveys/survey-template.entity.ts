@@ -5,6 +5,7 @@ import {
 	OneToMany,
 	PrimaryGeneratedColumn,
 	UpdateDateColumn,
+	DeleteDateColumn,
 } from 'typeorm';
 import { SurveyResponse } from './survey-response.entity';
 
@@ -36,4 +37,13 @@ export class SurveyTemplate {
 
 	@OneToMany(() => SurveyResponse, (response) => response.template)
 	responses: SurveyResponse[];
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

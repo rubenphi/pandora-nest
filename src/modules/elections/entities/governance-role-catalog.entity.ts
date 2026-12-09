@@ -4,6 +4,7 @@ import {
 	Entity,
 	PrimaryGeneratedColumn,
 	UpdateDateColumn,
+	DeleteDateColumn,
 } from 'typeorm';
 
 export enum GovernanceRoleCategory {
@@ -74,4 +75,13 @@ export class GovernanceRoleCatalog {
 
 	@UpdateDateColumn()
 	updatedAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

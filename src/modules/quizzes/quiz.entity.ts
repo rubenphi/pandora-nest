@@ -1,12 +1,15 @@
-import { Question } from '../questions/question.entity';
+import {
+	Question } from '../questions/question.entity';
 import { Lesson } from '../lessons/lesson.entity';
 import {
-	Column,
 	Entity,
 	OneToMany,
 	PrimaryGeneratedColumn,
 	ManyToOne,
 	JoinColumn,
+	Column,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { Institute } from '../institutes/institute.entity';
 import { Grade } from '../grades/grade.entity';
@@ -59,4 +62,16 @@ export class Quiz {
 	@ManyToOne(() => Institute, (institute) => institute.quizzes)
 	@JoinColumn({ name: 'instituteId' })
 	institute: Institute;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

@@ -4,6 +4,8 @@ import {
 	Column,
 	ManyToOne,
 	JoinColumn,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { Course } from './course.entity';
 import { Area } from '../areas/area.entity';
@@ -29,4 +31,16 @@ export class CourseArea {
 
 	@Column({ type: 'boolean', default: true })
 	active: boolean;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

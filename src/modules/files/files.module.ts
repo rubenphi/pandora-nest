@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { FilesController } from './files.controller';
 import { FilesService } from './files.service';
 import { MulterModule } from '@nestjs/platform-express';
+import { CloudStorageService } from '../../common/services/cloud-storage.service';
 
 @Module({
 	imports: [
@@ -10,7 +11,7 @@ import { MulterModule } from '@nestjs/platform-express';
 		}),
 	],
 	controllers: [FilesController],
-	providers: [FilesService],
-	exports: [FilesService],
+	providers: [FilesService, CloudStorageService],
+	exports: [FilesService, CloudStorageService],
 })
 export class FilesModule {}

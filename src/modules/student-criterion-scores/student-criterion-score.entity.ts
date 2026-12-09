@@ -5,6 +5,8 @@ import {
 	JoinColumn,
 	ManyToOne,
 	PrimaryGeneratedColumn,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { User } from '../users/user.entity';
 import { Activity } from '../activities/activity.entity';
@@ -41,4 +43,16 @@ export class StudentCriterionScore {
 	@ManyToOne(() => Institute, (institute) => institute.studentCriterionScores)
 	@JoinColumn({ name: 'instituteId' })
 	institute: Institute;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

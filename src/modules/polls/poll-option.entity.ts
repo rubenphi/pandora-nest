@@ -4,6 +4,8 @@ import {
 	JoinColumn,
 	ManyToOne,
 	PrimaryGeneratedColumn,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { Poll } from './poll.entity';
 
@@ -18,4 +20,16 @@ export class PollOption {
 	@ManyToOne(() => Poll, { onDelete: 'CASCADE' })
 	@JoinColumn({ name: 'pollId' })
 	poll: Poll;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

@@ -5,6 +5,8 @@ import {
 	CreateDateColumn,
 	ManyToOne,
 	JoinColumn,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { User } from '../../users/user.entity';
 
@@ -40,4 +42,16 @@ export class PeriodReportUnlockGrant {
 
 	@CreateDateColumn()
 	createdAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

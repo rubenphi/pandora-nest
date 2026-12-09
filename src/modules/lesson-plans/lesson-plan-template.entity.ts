@@ -6,6 +6,7 @@ import {
 	UpdateDateColumn,
 	ManyToOne,
 	JoinColumn,
+	DeleteDateColumn,
 } from 'typeorm';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
@@ -64,4 +65,13 @@ export class LessonPlanTemplate {
 
 	@UpdateDateColumn()
 	updatedAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

@@ -8,6 +8,7 @@ import {
 	JoinColumn,
 	OneToMany,
 	JoinTable,
+	DeleteDateColumn,
 } from 'typeorm';
 
 import { Course } from 'src/modules/courses/course.entity';
@@ -42,4 +43,13 @@ export class Group {
 	createdAt: Date;
 	@UpdateDateColumn()
 	updatedAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

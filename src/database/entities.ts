@@ -58,6 +58,9 @@ import { User } from '../modules/users/user.entity';
 import { UserGuardian } from '../modules/users/user-guardian.entity';
 import { UserToCourse } from '../modules/users/userToCourse.entity';
 import { UserToGroup } from '../modules/users/userToGroup.entity';
+import { SyncOutbox } from '../modules/sync/entities/sync-outbox.entity';
+import { SyncState } from '../modules/sync/entities/sync-state.entity';
+import { SyncFileManifest } from '../modules/sync/entities/sync-file-manifest.entity';
 
 export const entities = [
 	Activity,
@@ -120,5 +123,8 @@ export const entities = [
 	ElectionVoterRegistry,
 	ElectionBallot,
 	StudentGovernanceRole,
+	SyncOutbox,
+	SyncState,
+	SyncFileManifest,
 ];
 

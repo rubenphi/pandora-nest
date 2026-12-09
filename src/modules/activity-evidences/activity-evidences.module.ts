@@ -11,6 +11,7 @@ import { User } from '../users/user.entity';
 import { Group } from '../groups/group.entity';
 import { UserToGroup } from '../users/userToGroup.entity';
 import { InvitationsModule } from '../invitations/invitations.module';
+import { CloudStorageService } from '../../common/services/cloud-storage.service';
 
 @Module({
 	imports: [
@@ -26,7 +27,7 @@ import { InvitationsModule } from '../invitations/invitations.module';
 			UserToGroup,
 		]),
 	],
-	providers: [ActivityEvidencesService],
+	providers: [ActivityEvidencesService, CloudStorageService],
 	controllers: [ActivityEvidencesController],
 	exports: [ActivityEvidencesService],
 })

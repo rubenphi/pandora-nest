@@ -6,6 +6,8 @@ import {
 	ManyToOne,
 	OneToMany,
 	PrimaryGeneratedColumn,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { Course } from '../courses/course.entity';
 import { Period } from '../periods/period.entity';
@@ -56,4 +58,16 @@ export class Poll {
 
 	@OneToMany(() => PollVote, (vote) => vote.poll)
 	votes: PollVote[];
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

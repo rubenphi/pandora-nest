@@ -144,7 +144,17 @@ export class UsersService {
 			);
 		}
 
+		if (
+			userDto.rol === Role.SuperAdmin &&
+			userLoged?.rol !== Role.SuperAdmin
+		) {
+			throw new ForbiddenException(
+				'Solo un SuperAdmin puede crear usuarios con rol superadmin',
+			);
+		}
+
 		const isPrivileged =
+			userLoged?.rol === Role.SuperAdmin ||
 			userLoged?.rol === Role.Admin ||
 			userLoged?.rol === Role.Director ||
 			userLoged?.rol === Role.Coordinator;
@@ -356,11 +366,20 @@ export class UsersService {
 	): Promise<User> {
 		if (
 			user.id !== id &&
+			user.rol !== Role.SuperAdmin &&
 			user.rol !== Role.Admin &&
 			user.rol !== Role.Director &&
 			user.rol !== Role.Coordinator
 		) {
 			throw new ForbiddenException('You are not allowed to update this user');
+		}
+		if (
+			(userDto as any).rol === Role.SuperAdmin &&
+			user.rol !== Role.SuperAdmin
+		) {
+			throw new ForbiddenException(
+				'Solo un SuperAdmin puede asignar el rol superadmin',
+			);
 		}
 
 		const sameEmail = await this.userRepository.findOne({

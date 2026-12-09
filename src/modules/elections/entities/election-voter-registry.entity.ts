@@ -6,6 +6,8 @@ import {
 	ManyToOne,
 	PrimaryGeneratedColumn,
 	Unique,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { User } from '../../users/user.entity';
 import { Election } from './election.entity';
@@ -41,4 +43,16 @@ export class ElectionVoterRegistry {
 
 	@CreateDateColumn()
 	votedAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

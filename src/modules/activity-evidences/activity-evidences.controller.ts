@@ -16,6 +16,7 @@ import {
 import { ApiTags } from '@nestjs/swagger';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { ActivityEvidencesService } from './activity-evidences.service';
+import { resolveUserInstituteId } from '../../common/utils/tenant.util';
 import { Response } from 'express';
 import { Auth, User } from 'src/common/decorators';
 import { User as UserEntity } from '../users/user.entity';
@@ -70,10 +71,7 @@ export class ActivityEvidencesController {
 		}
 
 		const activityId = parseInt(activityIdStr, 10);
-		let instituteId = parseInt(instituteIdStr, 10);
-		if (isNaN(instituteId)) {
-			instituteId = user?.institute?.id || 1;
-		}
+		const instituteId = resolveUserInstituteId(user, instituteIdStr);
 
 		if (studentIds.length === 0 || isNaN(activityId)) {
 			throw new BadRequestException(
@@ -124,12 +122,14 @@ export class ActivityEvidencesController {
 		@Body('activityId') activityId: number,
 		@Body('instituteId') instituteId: number,
 		@Body('delivered') delivered: boolean,
+		@User() user: UserEntity,
 		@Body('sharedToken') sharedToken?: string,
 	) {
+		const validInstId = resolveUserInstituteId(user, instituteId);
 		return await this.evidencesService.markPhysicalDelivery(
 			Number(studentId),
 			Number(activityId),
-			Number(instituteId),
+			validInstId,
 			delivered !== false,
 			sharedToken,
 		);
@@ -143,13 +143,15 @@ export class ActivityEvidencesController {
 		@Body('activityId') activityId: number,
 		@Body('instituteId') instituteId: number,
 		@Body('delivered') delivered: boolean,
+		@User() user: UserEntity,
 		@Body('isGroup') isGroup?: boolean,
 		@Body('sharedToken') sharedToken?: string,
 	) {
+		const validInstId = resolveUserInstituteId(user, instituteId);
 		return await this.evidencesService.markBulkPhysicalDelivery(
 			(studentIds || []).map(Number),
 			Number(activityId),
-			Number(instituteId),
+			validInstId,
 			delivered !== false,
 			isGroup === true,
 			sharedToken,

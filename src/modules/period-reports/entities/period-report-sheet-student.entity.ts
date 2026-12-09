@@ -7,6 +7,7 @@ import {
 	ManyToOne,
 	JoinColumn,
 	Index,
+	DeleteDateColumn,
 } from 'typeorm';
 import { User } from '../../users/user.entity';
 import { PeriodReportSheet } from './period-report-sheet.entity';
@@ -57,4 +58,13 @@ export class PeriodReportSheetStudent {
 
 	@UpdateDateColumn()
 	updatedAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

@@ -4,6 +4,8 @@ import {
 	Column,
 	ManyToOne,
 	JoinColumn,
+	DeleteDateColumn,
+	UpdateDateColumn,
 } from 'typeorm';
 import { Reinforcement } from './reinforcement.entity';
 import { GRADABLE_ENTITIES } from '../grades/grade.entity';
@@ -28,4 +30,16 @@ export class ReinforcementGradableItem {
 
 	@Column({ type: 'simple-enum', enum: GRADABLE_ENTITIES })
 	gradableType: string;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

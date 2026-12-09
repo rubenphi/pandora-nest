@@ -1,0 +1,10 @@
+node_modules
+dist
+data/*.sqlite
+data/*.bak*
+pandora_storage
+uploads
+.env
+.git
+*.log
+coverage

@@ -1,5 +1,13 @@
-import { Activity } from '../activities/activity.entity';
-import { Column, Entity, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
+import {
+	Activity } from '../activities/activity.entity';
+import {
+	Entity,
+	ManyToOne,
+	PrimaryGeneratedColumn,
+	Column,
+	DeleteDateColumn,
+	UpdateDateColumn,
+} from 'typeorm';
 
 @Entity({ name: 'student_criterion_permissions' })
 export class StudentCriterionPermission {
@@ -25,4 +33,16 @@ export class StudentCriterionPermission {
 
 	@Column({ type: 'boolean', default: false })
 	expired: boolean;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@UpdateDateColumn()
+	updatedAt?: Date;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

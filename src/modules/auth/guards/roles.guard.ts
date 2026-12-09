@@ -1,10 +1,12 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { Role } from '../roles.decorator';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
 	constructor(private reflector: Reflector) {}
 	matchRoles(roles: string[], userRole: string) {
+		if (userRole === Role.SuperAdmin) return true;
 		return roles.some((role) => role === userRole);
 	}
 	canActivate(context: ExecutionContext): boolean {

@@ -1,4 +1,5 @@
-import { Activity } from 'src/modules/activities/activity.entity';
+import {
+	Activity } from 'src/modules/activities/activity.entity';
 import {
 	Entity,
 	PrimaryGeneratedColumn,
@@ -9,6 +10,7 @@ import {
 	OneToMany,
 	JoinColumn,
 	JoinTable,
+	DeleteDateColumn,
 } from 'typeorm';
 
 import { Course } from 'src/modules/courses/course.entity';
@@ -72,4 +74,13 @@ export class Lesson {
 	createdAt: Date;
 	@UpdateDateColumn()
 	updatedAt: Date;
+
+	@Column({ type: 'varchar', length: 36, nullable: true })
+	syncUuid?: string;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	originDeviceId?: string;
+
+	@DeleteDateColumn({ nullable: true })
+	deletedAt?: Date | null;
 }

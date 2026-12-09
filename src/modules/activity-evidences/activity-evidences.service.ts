@@ -4,6 +4,7 @@ import {
 	NotFoundException,
 	BadRequestException,
 	ForbiddenException,
+	Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
@@ -21,7 +22,11 @@ import { Role } from '../auth/roles.decorator';
 import { PDFDocument } from 'pdf-lib';
 import * as fs from 'fs';
 import * as path from 'path';
-import { getUploadsDir } from '../../common/utils/paths.util';
+import {
+	getUploadsDir,
+	getInstituteUploadsDir,
+} from '../../common/utils/paths.util';
+import { CloudStorageService } from '../../common/services/cloud-storage.service';
 
 @Injectable()
 export class ActivityEvidencesService {
@@ -45,6 +50,7 @@ export class ActivityEvidencesService {
 		@InjectRepository(UserToGroup)
 		private readonly userToGroupRepository: Repository<UserToGroup>,
 		private readonly invitationsService: InvitationsService,
+		@Optional() private readonly cloudStorage?: CloudStorageService,
 	) {
 		if (!fs.existsSync(this.uploadDir)) {
 			fs.mkdirSync(this.uploadDir, { recursive: true });
@@ -248,10 +254,19 @@ export class ActivityEvidencesService {
 					studentIds.length > 1
 						? `evidencia_${activityId}_shared_${Date.now()}${firstExt}`
 						: `evidencia_${activityId}_${studentIds[0]}_${Date.now()}${firstExt}`;
-				const finalFilePath = path.join(this.uploadDir, finalFilename);
-				fs.writeFileSync(finalFilePath, fileBuffer);
+				const instDir = getInstituteUploadsDir(instituteId);
+				const finalFilePath = path.join(instDir, finalFilename);
+				if (this.cloudStorage?.isGcsEnabled()) {
+					await this.cloudStorage.uploadBuffer(
+						`inst_${instituteId}/${finalFilename}`,
+						fileBuffer,
+						firstFile.mimetype || 'application/octet-stream',
+					);
+				} else {
+					fs.writeFileSync(finalFilePath, fileBuffer);
+				}
 
-				const relativeUrl = `files/uploads/${finalFilename}`;
+				const relativeUrl = `files/uploads/inst_${instituteId}/${finalFilename}`;
 				const savedEvidences: ActivityEvidence[] = [];
 
 				for (const sId of studentIds) {
@@ -376,10 +391,19 @@ export class ActivityEvidencesService {
 				studentIds.length > 1
 					? `evidencia_${activityId}_shared_${Date.now()}.pdf`
 					: `evidencia_${activityId}_${studentIds[0]}_${Date.now()}.pdf`;
-			const finalFilePath = path.join(this.uploadDir, finalFilename);
-			fs.writeFileSync(finalFilePath, Buffer.from(pdfBytes));
+			const instDir = getInstituteUploadsDir(instituteId);
+			const finalFilePath = path.join(instDir, finalFilename);
+			if (this.cloudStorage?.isGcsEnabled()) {
+				await this.cloudStorage.uploadBuffer(
+					`inst_${instituteId}/${finalFilename}`,
+					Buffer.from(pdfBytes),
+					'application/pdf',
+				);
+			} else {
+				fs.writeFileSync(finalFilePath, Buffer.from(pdfBytes));
+			}
 
-			const relativeUrl = `files/uploads/${finalFilename}`;
+			const relativeUrl = `files/uploads/inst_${instituteId}/${finalFilename}`;
 			const savedEvidences: ActivityEvidence[] = [];
 
 			for (const sId of studentIds) {

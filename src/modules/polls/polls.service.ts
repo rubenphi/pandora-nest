@@ -38,10 +38,20 @@ export class PollsService {
 
 	async create(createPollDto: CreatePollDto, user: User): Promise<Poll> {
 		const course = await this.courseRepository
-			.findOneOrFail({ where: { id: createPollDto.courseId } })
+			.findOneOrFail({
+				where: { id: createPollDto.courseId },
+				relations: ['institute'],
+			})
 			.catch(() => {
 				throw new NotFoundException('Course not found');
 			});
+		if (
+			user?.institute?.id &&
+			course.institute?.id &&
+			Number(course.institute.id) !== Number(user.institute.id)
+		) {
+			throw new ForbiddenException('No tienes permiso en esta institución');
+		}
 
 		const period = await this.periodRepository
 			.findOneOrFail({ where: { id: createPollDto.periodId } })
@@ -71,25 +81,29 @@ export class PollsService {
 		return savedPoll;
 	}
 
-	async findAll(query: QueryPollDto): Promise<Poll[]> {
-		const where: any = {};
+	async findAll(query: QueryPollDto, user?: User): Promise<Poll[]> {
+		const qb = this.pollRepository
+			.createQueryBuilder('poll')
+			.leftJoinAndSelect('poll.course', 'course')
+			.leftJoinAndSelect('course.institute', 'institute')
+			.leftJoinAndSelect('poll.period', 'period')
+			.leftJoinAndSelect('poll.creator', 'creator')
+			.orderBy('poll.createdAt', 'DESC');
+
+		if (user?.institute?.id) {
+			qb.andWhere('institute.id = :instId', { instId: user.institute.id });
+		}
 		if (query.courseId) {
-			where.course = { id: Number(query.courseId) };
+			qb.andWhere('course.id = :courseId', { courseId: Number(query.courseId) });
 		}
 		if (query.periodId) {
-			where.period = { id: Number(query.periodId) };
+			qb.andWhere('period.id = :periodId', { periodId: Number(query.periodId) });
 		}
 		if (query.year) {
-			where.year = Number(query.year);
+			qb.andWhere('poll.year = :year', { year: Number(query.year) });
 		}
 
-		console.log('Querying polls with:', where);
-
-		const polls = await this.pollRepository.find({
-			where,
-			relations: ['course', 'period', 'creator'],
-			order: { createdAt: 'DESC' },
-		});
+		const polls = await qb.getMany();
 
 		// Attach options to each poll
 		for (const poll of polls) {
@@ -100,15 +114,23 @@ export class PollsService {
 		return polls;
 	}
 
-	async findOne(id: number): Promise<Poll> {
+	async findOne(id: number, user?: User): Promise<Poll> {
 		const poll = await this.pollRepository
 			.findOneOrFail({
 				where: { id },
-				relations: ['course', 'period', 'creator'],
+				relations: ['course', 'course.institute', 'period', 'creator'],
 			})
 			.catch(() => {
 				throw new NotFoundException('Poll not found');
 			});
+
+		if (
+			user?.institute?.id &&
+			poll.course?.institute?.id &&
+			Number(poll.course.institute.id) !== Number(user.institute.id)
+		) {
+			throw new ForbiddenException('No tienes permiso para ver esta encuesta');
+		}
 
 		poll.options = await this.pollOptionRepository.find({
 			where: { poll: { id: poll.id } },
@@ -259,12 +281,11 @@ export class PollsService {
 		}
 	}
 
-	async getResults(id: number): Promise<any> {
-		const poll = await this.pollRepository
-			.findOneOrFail({ where: { id } })
-			.catch(() => {
-				throw new NotFoundException('Poll not found');
-			});
+	async getResults(id: number, user?: User): Promise<any> {
+		const poll = await this.findOne(id, user);
+		if (!poll) {
+			throw new NotFoundException('Poll not found');
+		}
 
 		if (poll.active) {
 			throw new ForbiddenException('Results are only available after the poll is closed');
