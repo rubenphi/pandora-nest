@@ -121,6 +121,7 @@ export class SyncController {
 			targetType: 'lan' | 'cloud';
 			cursor?: string;
 			since?: string;
+			batchSize?: number;
 		},
 		@User() user: any,
 		@Req() req: Request,
@@ -135,6 +136,7 @@ export class SyncController {
 			instituteId,
 			cursor: body.cursor,
 			since: body.since,
+			batchSize: body.batchSize,
 		});
 	}
 
