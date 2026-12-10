@@ -447,14 +447,27 @@ export class SyncService {
 			ElectionBallot: ['election', 'institute'],
 			PeriodReportSheetStudent: ['sheet', 'institute'],
 			PeriodReportAudit: ['sheet', 'institute'],
-			ReinforcementGradableItem: ['reinforcement', 'institute'],
+			Reinforcement: ['course', 'institute'],
+			ReinforcementGradableItem: ['reinforcement', 'course', 'institute'],
 			QuizScan: ['quiz', 'institute'],
 			InvitationAudit: ['invitation', 'institute'],
-			SurveyResponse: ['student', 'institute'],
 		};
 
 		const chain = pathMap[meta.name];
 		if (chain && chain.length > 0) {
+			// Verify every relation hop exists on metadata before joining
+			let currentMeta: EntityMetadata | undefined = meta;
+			for (const relName of chain) {
+				const rel = currentMeta?.relations.find((r) => r.propertyName === relName);
+				if (!rel) {
+					this.logger.warn(
+						`applyInstituteFilter: relación '${relName}' no encontrada en '${currentMeta?.name}' (origen '${meta.name}')`,
+					);
+					return false;
+				}
+				currentMeta = rel.inverseEntityMetadata;
+			}
+
 			let alias = 'e';
 			chain.forEach((relName, idx) => {
 				const nextAlias = `_f${idx}`;
@@ -472,6 +485,7 @@ export class SyncService {
 			'GovernanceRoleCatalog',
 			'SurveyTemplate',
 			'SurveySession',
+			'SurveyResponse',
 		]);
 		return globalCatalogs.has(meta.name);
 	}
