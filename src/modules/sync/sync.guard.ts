@@ -73,7 +73,10 @@ export class SyncAuthGuard extends JwtAuthGuard {
 		const providedKey = req?.headers?.['x-sync-key'];
 
 		if (providedKey !== undefined) {
-			if (expectedKey && this.safeEquals(String(providedKey).trim(), expectedKey)) {
+			if (
+				expectedKey &&
+				this.safeEquals(String(providedKey).trim(), expectedKey)
+			) {
 				entry.failedAuth = 0;
 				const rawInst = req?.headers?.['x-institute-id'];
 				const parsedInst = rawInst ? parseInt(String(rawInst), 10) : NaN;

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { UsersService } from 'src/modules/users/users.service';
 import { User } from '../users/user.entity';
 import { compare } from 'bcryptjs';
@@ -16,9 +16,12 @@ import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
 import { normalizeDocumentType } from 'src/common/vars/document-types';
 import { Sede } from '../sedes/sede.entity';
+import { runInsideSyncApply } from '../sync/sync.context';
 
 @Injectable()
 export class AuthService {
+	private readonly logger = new Logger(AuthService.name);
+
 	constructor(
 		private readonly userService: UsersService,
 		private readonly jwtservice: JwtService,
@@ -29,25 +32,133 @@ export class AuthService {
 		const cleanPassword = (password || '').trim();
 		const user = await this.userService.getUserByCode(cleanCode);
 
-		if (!user) {
+		if (user) {
+			const isMatch = await compare(cleanPassword, user.password);
+			if (isMatch) {
+				return user;
+			}
 			return null;
 		}
 
-		const isMatch = await compare(cleanPassword, user.password);
-		if (isMatch) {
-			return user;
+		return this.tryCloudFallbackLogin(cleanCode, cleanPassword);
+	}
+
+	private async tryCloudFallbackLogin(
+		cleanCode: string,
+		cleanPassword: string,
+	): Promise<User | null> {
+		const dbType = (process.env.DB_TYPE || 'sqlite').toLowerCase();
+		if (dbType !== 'sqlite') {
+			return null;
 		}
 
-		return null;
+		const cloudUrl = (
+			process.env.CLOUD_SYNC_URL ||
+			'https://pandora-backend-1020590110632.us-central1.run.app'
+		)
+			.trim()
+			.replace(/\/+$/, '');
+		if (!cloudUrl) {
+			return null;
+		}
+
+		try {
+			const resp = await fetch(`${cloudUrl}/auth/login`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ code: cleanCode, password: cleanPassword }),
+				signal: AbortSignal.timeout(4500),
+			});
+			if (!resp.ok) {
+				return null;
+			}
+
+			const payload: any = await resp.json();
+			const remoteUser = payload?.userLoged;
+			if (!remoteUser?.id || !remoteUser?.code) {
+				return null;
+			}
+
+			let restoredUser: User | null = null;
+			await runInsideSyncApply(async () => {
+				const instRepo = this.dataSource.getRepository(Institute);
+				const userRepo = this.dataSource.getRepository(User);
+
+				let localInstitute: Institute | null = null;
+				const remoteInst = remoteUser.institute;
+				if (remoteInst?.id) {
+					if (remoteInst.syncUuid) {
+						localInstitute = await instRepo.findOne({
+							where: { syncUuid: remoteInst.syncUuid },
+						});
+					}
+					if (!localInstitute) {
+						localInstitute = await instRepo.findOne({
+							where: { id: Number(remoteInst.id) },
+						});
+					}
+					if (!localInstitute) {
+						localInstitute = instRepo.create({
+							id: Number(remoteInst.id),
+							name: remoteInst.name || 'Institución',
+							exist: true,
+							syncUuid: remoteInst.syncUuid || undefined,
+						});
+					} else {
+						localInstitute.name = remoteInst.name || localInstitute.name;
+						if (remoteInst.syncUuid && !localInstitute.syncUuid) {
+							localInstitute.syncUuid = remoteInst.syncUuid;
+						}
+					}
+					localInstitute = await instRepo.save(localInstitute);
+				}
+
+				const newUser = userRepo.create({
+					name: remoteUser.name || '',
+					lastName: remoteUser.lastName || '',
+					email: remoteUser.email || null,
+					code: remoteUser.code,
+					document: remoteUser.document || remoteUser.code,
+					documentType: normalizeDocumentType(remoteUser.documentType),
+					telephone: remoteUser.telephone || null,
+					password: cleanPassword,
+					rol: remoteUser.rol,
+					exist: remoteUser.exist ?? true,
+					syncUuid: remoteUser.syncUuid || undefined,
+					institute: localInstitute || undefined,
+				});
+				const saved = await userRepo.save(newUser);
+				restoredUser = await this.userService.getUserByCode(saved.code);
+			}, 'cloud_restore');
+
+			if (restoredUser) {
+				(restoredUser as any)._restoredFromCloud = true;
+				if (remoteUser.accessToken) {
+					(restoredUser as any)._cloudAccessToken = remoteUser.accessToken;
+				}
+			}
+			return restoredUser;
+		} catch (err: any) {
+			this.logger.debug(
+				`[AuthService] Respaldo de login en nube no disponible: ${err?.message || err}`,
+			);
+			return null;
+		}
 	}
 
 	async login(user: User) {
+		const restoredFromCloud = Boolean((user as any)._restoredFromCloud);
+		const cloudAccessToken = (user as any)._cloudAccessToken || null;
+		delete (user as any)._restoredFromCloud;
+		delete (user as any)._cloudAccessToken;
 		delete user.password;
 
 		const payload: Payload = { sub: user.id };
 
 		return {
 			...user,
+			...(restoredFromCloud ? { restoredFromCloud: true } : {}),
+			...(cloudAccessToken ? { cloudAccessToken } : {}),
 			accessToken: this.jwtservice.sign(payload),
 		};
 	}

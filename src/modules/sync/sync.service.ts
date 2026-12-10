@@ -3,6 +3,7 @@ import {
 	Injectable,
 	Logger,
 	NotFoundException,
+	OnModuleInit,
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
@@ -46,9 +47,34 @@ export interface SyncPushDto {
 	items: SyncItemPayload[];
 }
 
+export interface ClientSyncJobState {
+	isSyncing: boolean;
+	cancelRequested: boolean;
+	progress: number;
+	currentStep: string;
+	stepMessage: string;
+	errorMessage: string;
+	startedAt: string | null;
+	finishedAt: string | null;
+	lastSyncAt: string | null;
+	results: Record<string, any>;
+}
+
 @Injectable()
-export class SyncService {
+export class SyncService implements OnModuleInit {
 	private readonly logger = new Logger(SyncService.name);
+	private clientJob: ClientSyncJobState = {
+		isSyncing: false,
+		cancelRequested: false,
+		progress: 0,
+		currentStep: 'idle',
+		stepMessage: '',
+		errorMessage: '',
+		startedAt: null,
+		finishedAt: null,
+		lastSyncAt: null,
+		results: {},
+	};
 
 	constructor(
 		@InjectDataSource() private readonly dataSource: DataSource,
@@ -61,6 +87,13 @@ export class SyncService {
 		private readonly networkDiscovery: NetworkDiscoveryService,
 		private readonly cloudStorage: CloudStorageService,
 	) {}
+
+	async onModuleInit() {
+		if (this.dataSource?.options?.type === 'sqlite') {
+			await this.dataSource.query('PRAGMA journal_mode = WAL;').catch(() => null);
+			await this.dataSource.query('PRAGMA busy_timeout = 5000;').catch(() => null);
+		}
+	}
 
 	public async getInfo() {
 		const pendingOutboxCount = await this.outboxRepo.count({
@@ -182,10 +215,13 @@ export class SyncService {
 				if (toSave.length === 0) continue;
 
 				try {
-					const saved = await repo.save(
-						toSave.map((x) => x.entity),
-						{ chunk: 100 },
-					);
+					const entitiesToSave = toSave.map((x) => x.entity);
+					const saved =
+						this.dataSource.options.type === 'sqlite'
+							? await this.dataSource.transaction(async (txManager) =>
+									txManager.getRepository(meta.target).save(entitiesToSave, { chunk: 250 }),
+								)
+							: await repo.save(entitiesToSave, { chunk: 250 });
 					for (let k = 0; k < toSave.length; k++) {
 						const savedRow = saved[k] || toSave[k].entity;
 						entityCache.set(`${entityName}:${toSave[k].syncUuid}`, savedRow);
@@ -695,13 +731,15 @@ export class SyncService {
 		cursor?: string,
 	) {
 		const sinceDate = sinceIso ? new Date(sinceIso) : new Date(0);
-		const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 1000);
+		const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 2000);
 		const items: SyncItemPayload[] = [];
 		let hasMore = false;
 		let nextCursor: string | null = null;
 
 		let startEntityIndex = 0;
 		let startOffset = 0;
+		let startLastUpdatedAt: Date | null = null;
+		let startLastId: number | string | null = null;
 		if (cursor) {
 			try {
 				const decoded = JSON.parse(Buffer.from(cursor, 'base64').toString('utf8'));
@@ -711,17 +749,36 @@ export class SyncService {
 				if (typeof decoded.offset === 'number' && decoded.offset >= 0) {
 					startOffset = decoded.offset;
 				}
+				if (decoded.lastUpdatedAt) {
+					const parsed = new Date(decoded.lastUpdatedAt);
+					if (!Number.isNaN(parsed.getTime())) {
+						startLastUpdatedAt = parsed;
+					}
+				}
+				if (decoded.lastId !== undefined && decoded.lastId !== null) {
+					startLastId = decoded.lastId;
+				}
 			} catch (_) {}
 		}
 
 		for (let entityIndex = startEntityIndex; entityIndex < SYNC_ENTITY_ORDER.length; entityIndex++) {
 			const entityName = SYNC_ENTITY_ORDER[entityIndex];
-			const offset = entityIndex === startEntityIndex ? startOffset : 0;
+			const isResumeEntity = entityIndex === startEntityIndex;
+			const offset = isResumeEntity ? startOffset : 0;
+			const useKeyset = Boolean(isResumeEntity && startLastUpdatedAt && startLastId !== null);
 
 			if (items.length >= safeLimit) {
 				hasMore = true;
 				nextCursor = Buffer.from(
-					JSON.stringify({ entityIndex, offset }),
+					JSON.stringify(
+						useKeyset
+							? {
+									entityIndex,
+									lastUpdatedAt: startLastUpdatedAt!.toISOString(),
+									lastId: startLastId,
+								}
+							: { entityIndex, offset },
+					),
 				).toString('base64');
 				break;
 			}
@@ -745,8 +802,19 @@ export class SyncService {
 				.where('e.updatedAt > :since', { since: sinceDate })
 				.orderBy('e.updatedAt', 'ASC')
 				.addOrderBy(`e.${pkProp}`, 'ASC')
-				.skip(offset)
 				.take(remaining + 1);
+
+			if (useKeyset) {
+				qb.andWhere(
+					`(e.updatedAt > :lastUpdatedAt OR (e.updatedAt = :lastUpdatedAt AND e.${pkProp} > :lastId))`,
+					{
+						lastUpdatedAt: startLastUpdatedAt,
+						lastId: startLastId,
+					},
+				);
+			} else if (offset > 0) {
+				qb.skip(offset);
+			}
 
 			for (const rel of relNames) {
 				qb.leftJoinAndSelect(`e.${rel}`, rel);
@@ -773,8 +841,19 @@ export class SyncService {
 			if (rows.length > remaining) {
 				hasMore = true;
 				rows.pop();
+				const lastRow = rows[rows.length - 1];
+				const lastRowUpdatedAt = lastRow?.updatedAt ? new Date(lastRow.updatedAt) : null;
+				const lastRowId = lastRow?.[pkProp];
 				nextCursor = Buffer.from(
-					JSON.stringify({ entityIndex, offset: offset + remaining }),
+					JSON.stringify(
+						lastRowUpdatedAt && lastRowId !== undefined && lastRowId !== null
+							? {
+									entityIndex,
+									lastUpdatedAt: lastRowUpdatedAt.toISOString(),
+									lastId: lastRowId,
+								}
+							: { entityIndex, offset: offset + remaining },
+					),
 				).toString('base64');
 			}
 
@@ -1005,9 +1084,11 @@ export class SyncService {
 		targetUrl: string;
 		targetType: 'lan' | 'cloud';
 		authHeader?: string;
+		remoteAuthToken?: string;
 		instituteId?: number;
 		cursor?: string;
 		since?: string;
+		cutoff?: string;
 		batchSize?: number;
 	}) {
 		const baseUrl = String(params.targetUrl || '').replace(/\/+$/, '');
@@ -1028,6 +1109,11 @@ export class SyncService {
 		}
 
 		const syncApiKey = (process.env.SYNC_API_KEY || '').trim();
+		const effectiveAuthHeader = params.remoteAuthToken
+			? params.remoteAuthToken.startsWith('Bearer ')
+				? params.remoteAuthToken
+				: `Bearer ${params.remoteAuthToken}`
+			: params.authHeader;
 		const headers: Record<string, string> = {
 			'Content-Type': 'application/json',
 			'X-Institute-Id': String(params.instituteId || 1),
@@ -1035,16 +1121,17 @@ export class SyncService {
 		if (syncApiKey) {
 			headers['X-Sync-Key'] = syncApiKey;
 		}
-		if (params.authHeader) {
-			headers['Authorization'] = params.authHeader;
+		if (effectiveAuthHeader) {
+			headers['Authorization'] = effectiveAuthHeader;
 		}
 
-		const safeLimit = Math.min(Math.max(Number(params.batchSize) || 250, 50), 1000);
+		const safeLimit = Math.min(Math.max(Number(params.batchSize) || 250, 50), 2000);
 
 		if (params.step === 'push') {
 			const since =
 				params.since ||
 				(state.lastPushAt ? state.lastPushAt.toISOString() : new Date(0).toISOString());
+			const pushCutoff = params.cutoff || new Date().toISOString();
 			const totalToPush = !params.cursor
 				? await this.countPendingChanges(since, params.instituteId)
 				: undefined;
@@ -1068,16 +1155,17 @@ export class SyncService {
 
 			const hasMore = Boolean(batch.hasMore && batch.nextCursor);
 			if (!hasMore) {
-				const now = batch.serverTime ? new Date(batch.serverTime) : new Date();
-				state.lastPushAt = now;
+				const cutoffDate = new Date(pushCutoff);
+				state.lastPushAt = cutoffDate;
 				await this.stateRepo.save(state);
 
-				// Marcar outbox local como sincronizado para el indicador de UI
+				// Marcar outbox local como sincronizado solo hasta el corte inicial del push
 				await this.outboxRepo
 					.createQueryBuilder()
 					.update(SyncOutbox)
-					.set({ syncedAt: now })
+					.set({ syncedAt: cutoffDate })
 					.where('syncedAt IS NULL')
+					.andWhere('createdAt <= :cutoff', { cutoff: cutoffDate })
 					.execute()
 					.catch(() => null);
 			}
@@ -1090,6 +1178,7 @@ export class SyncService {
 				hasMore,
 				nextCursor: batch.nextCursor || null,
 				since,
+				cutoff: pushCutoff,
 				serverTime: batch.serverTime || null,
 				remaining,
 				remote: lastRemoteResult,
@@ -1179,8 +1268,8 @@ export class SyncService {
 				if (syncApiKey) {
 					uploadHeaders['X-Sync-Key'] = syncApiKey;
 				}
-				if (params.authHeader) {
-					uploadHeaders['Authorization'] = params.authHeader;
+				if (effectiveAuthHeader) {
+					uploadHeaders['Authorization'] = effectiveAuthHeader;
 				}
 
 				const upResp = await fetch(`${baseUrl}/api/sync/files/upload`, {
@@ -1340,5 +1429,215 @@ export class SyncService {
 			freedMB: Math.round((freedBytes / (1024 * 1024)) * 100) / 100,
 			sample: orphans.slice(0, 20).map((o) => o.filename),
 		};
+	}
+
+	public getClientSyncProgress(): ClientSyncJobState {
+		return { ...this.clientJob };
+	}
+
+	public cancelClientSyncJob(): ClientSyncJobState {
+		if (this.clientJob.isSyncing) {
+			this.clientJob.cancelRequested = true;
+			this.clientJob.stepMessage = 'Pausando sincronización al terminar el lote actual...';
+		}
+		return { ...this.clientJob };
+	}
+
+	public startClientSyncJob(params: {
+		targetUrl: string;
+		targetType: 'lan' | 'cloud';
+		direction?: 'both' | 'upload' | 'download';
+		includeFiles?: boolean;
+		authHeader?: string;
+		remoteAuthToken?: string;
+		instituteId?: number;
+	}) {
+		const baseUrl = String(params.targetUrl || '').replace(/\/+$/, '');
+		if (!baseUrl) {
+			throw new BadRequestException('targetUrl es requerido');
+		}
+		if (this.clientJob.isSyncing) {
+			return { alreadyRunning: true, ...this.clientJob };
+		}
+
+		this.clientJob = {
+			isSyncing: true,
+			cancelRequested: false,
+			progress: 5,
+			currentStep: 'starting',
+			stepMessage: 'Iniciando sincronización en segundo plano...',
+			errorMessage: '',
+			startedAt: new Date().toISOString(),
+			finishedAt: null,
+			lastSyncAt: this.clientJob.lastSyncAt,
+			results: {},
+		};
+
+		void this.runClientSyncJobInternal({
+			...params,
+			targetUrl: baseUrl,
+		});
+
+		return { started: true, ...this.clientJob };
+	}
+
+	private async runClientSyncJobInternal(params: {
+		targetUrl: string;
+		targetType: 'lan' | 'cloud';
+		direction?: 'both' | 'upload' | 'download';
+		includeFiles?: boolean;
+		authHeader?: string;
+		remoteAuthToken?: string;
+		instituteId?: number;
+	}) {
+		const direction = params.direction || 'both';
+		const includeFiles = params.includeFiles !== false;
+
+		const steps: Array<{ key: 'push' | 'pull' | 'upload_files' | 'download_files'; label: string }> = [];
+		// Subir primero (push) para proteger cambios locales recientes antes del pull
+		if (direction === 'upload' || direction === 'both') {
+			steps.push({ key: 'push', label: 'Enviando tus notas y registros...' });
+		}
+		if (direction === 'download' || direction === 'both') {
+			steps.push({ key: 'pull', label: 'Descargando notas y registros nuevos...' });
+		}
+		if (includeFiles) {
+			if (direction === 'upload' || direction === 'both') {
+				steps.push({ key: 'upload_files', label: 'Subiendo fotos y documentos adjuntos...' });
+			}
+			if (direction === 'download' || direction === 'both') {
+				steps.push({ key: 'download_files', label: 'Descargando fotos y documentos...' });
+			}
+		}
+
+		const totalSteps = Math.max(steps.length, 1);
+
+		try {
+			for (let i = 0; i < steps.length; i++) {
+				if (this.clientJob.cancelRequested) {
+					this.clientJob.currentStep = 'cancelled';
+					this.clientJob.stepMessage = 'Sincronización pausada por el usuario.';
+					this.clientJob.finishedAt = new Date().toISOString();
+					this.clientJob.isSyncing = false;
+					return;
+				}
+
+				const s = steps[i];
+				this.clientJob.currentStep = s.key;
+				this.clientJob.stepMessage = s.label;
+
+				if (s.key === 'push' || s.key === 'pull') {
+					let cursor: string | undefined = undefined;
+					let since: string | undefined = undefined;
+					let cutoff: string | undefined = undefined;
+					let hasMore = true;
+					let batchCount = 0;
+					let totalMoved = 0;
+					let stepTotal = 0;
+					let batchSize = s.key === 'pull' ? 500 : 150;
+					const maxBatchSize = s.key === 'pull' ? 1500 : 400;
+
+					while (hasMore && batchCount < 10000) {
+						if (this.clientJob.cancelRequested) {
+							this.clientJob.currentStep = 'cancelled';
+							this.clientJob.stepMessage = 'Sincronización pausada por el usuario.';
+							this.clientJob.finishedAt = new Date().toISOString();
+							this.clientJob.isSyncing = false;
+							return;
+						}
+
+						batchCount++;
+						const t0 = Date.now();
+						const data: any = await this.executeClientSyncStep({
+							step: s.key,
+							targetUrl: params.targetUrl,
+							targetType: params.targetType,
+							authHeader: params.authHeader,
+							remoteAuthToken: params.remoteAuthToken,
+							instituteId: params.instituteId,
+							batchSize,
+							cursor,
+							since,
+							cutoff,
+						});
+
+						const elapsedMs = Date.now() - t0;
+						if (elapsedMs < 2500) {
+							batchSize = Math.min(maxBatchSize, Math.round(batchSize * 1.4));
+						} else if (elapsedMs > 5500) {
+							batchSize = Math.max(80, Math.round(batchSize * 0.65));
+						}
+
+						if (typeof data?.totalToPush === 'number') {
+							stepTotal = data.totalToPush;
+						}
+						totalMoved += Number(s.key === 'pull' ? data?.pulled : data?.pushed) || 0;
+						hasMore = Boolean(data?.hasMore && data?.nextCursor);
+						cursor = data?.nextCursor || undefined;
+						if (!since && data?.since) since = data.since;
+						if (!cutoff && data?.cutoff) cutoff = data.cutoff;
+
+						if (stepTotal > 0 && s.key === 'push') {
+							const faltan = Math.max(stepTotal - totalMoved, 0);
+							this.clientJob.stepMessage = `${s.label} (${totalMoved.toLocaleString()} de ${stepTotal.toLocaleString()} — faltan ${faltan.toLocaleString()})`;
+						} else if (totalMoved > 0) {
+							const verb = s.key === 'pull' ? 'descargados' : 'enviados';
+							this.clientJob.stepMessage = `${s.label} (${totalMoved.toLocaleString()} ${verb})`;
+						}
+
+						const stepStart = Math.round((i / totalSteps) * 100);
+						const stepEnd = Math.round(((i + 1) / totalSteps) * 100);
+						if (hasMore) {
+							const span = Math.max(stepEnd - stepStart - 1, 1);
+							if (stepTotal > 0) {
+								const ratio = Math.min(totalMoved / stepTotal, 1);
+								this.clientJob.progress = Math.min(stepEnd - 1, stepStart + Math.round(ratio * span));
+							} else {
+								this.clientJob.progress = Math.min(
+									stepEnd - 2,
+									stepStart + Math.floor((batchCount / (batchCount + 8)) * span),
+								);
+							}
+						} else {
+							this.clientJob.progress = stepEnd;
+						}
+
+						this.clientJob.results[s.key] = { ...data, totalMoved, stepTotal };
+
+						// Ceder el event loop brevemente para no bloquear peticiones activas del usuario
+						await new Promise((resolve) => setTimeout(resolve, 25));
+					}
+				} else {
+					const data = await this.executeClientSyncStep({
+						step: s.key,
+						targetUrl: params.targetUrl,
+						targetType: params.targetType,
+						authHeader: params.authHeader,
+						remoteAuthToken: params.remoteAuthToken,
+						instituteId: params.instituteId,
+					});
+					this.clientJob.results[s.key] = data;
+					this.clientJob.progress = Math.round(((i + 1) / totalSteps) * 100);
+				}
+			}
+
+			const nowIso = new Date().toISOString();
+			this.clientJob.currentStep = 'done';
+			this.clientJob.progress = 100;
+			this.clientJob.stepMessage = '¡Todo quedó al día!';
+			this.clientJob.lastSyncAt = nowIso;
+			this.clientJob.finishedAt = nowIso;
+		} catch (err: any) {
+			const msg =
+				err?.message ||
+				'No se pudo completar la conexión. Verifica que el otro equipo o internet estén disponibles.';
+			this.clientJob.currentStep = 'error';
+			this.clientJob.errorMessage = msg;
+			this.clientJob.stepMessage = msg;
+			this.clientJob.finishedAt = new Date().toISOString();
+			this.logger.warn(`[SyncService] Error en job de sincronización: ${msg}`);
+		} finally {
+			this.clientJob.isSyncing = false;
+		}
 	}
 }

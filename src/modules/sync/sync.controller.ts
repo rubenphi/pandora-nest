@@ -121,7 +121,9 @@ export class SyncController {
 			targetType: 'lan' | 'cloud';
 			cursor?: string;
 			since?: string;
+			cutoff?: string;
 			batchSize?: number;
+			remoteAuthToken?: string;
 		},
 		@User() user: any,
 		@Req() req: Request,
@@ -133,11 +135,55 @@ export class SyncController {
 			targetUrl: body.targetUrl,
 			targetType: body.targetType || 'lan',
 			authHeader,
+			remoteAuthToken: body.remoteAuthToken,
 			instituteId,
 			cursor: body.cursor,
 			since: body.since,
+			cutoff: body.cutoff,
 			batchSize: body.batchSize,
 		});
+	}
+
+	@ApiBearerAuth()
+	@UseGuards(JwtAuthGuard)
+	@Post('client/start')
+	startClientSync(
+		@Body()
+		body: {
+			targetUrl: string;
+			targetType: 'lan' | 'cloud';
+			direction?: 'both' | 'upload' | 'download';
+			includeFiles?: boolean;
+			remoteAuthToken?: string;
+		},
+		@User() user: any,
+		@Req() req: Request,
+	) {
+		const instituteId = resolveUserInstituteId(user);
+		const authHeader = req.headers['authorization'];
+		return this.syncService.startClientSyncJob({
+			targetUrl: body.targetUrl,
+			targetType: body.targetType || 'lan',
+			direction: body.direction || 'both',
+			includeFiles: body.includeFiles !== false,
+			authHeader,
+			remoteAuthToken: body.remoteAuthToken,
+			instituteId,
+		});
+	}
+
+	@ApiBearerAuth()
+	@UseGuards(JwtAuthGuard)
+	@Get('client/progress')
+	getClientSyncProgress() {
+		return this.syncService.getClientSyncProgress();
+	}
+
+	@ApiBearerAuth()
+	@UseGuards(JwtAuthGuard)
+	@Post('client/cancel')
+	cancelClientSync() {
+		return this.syncService.cancelClientSyncJob();
 	}
 
 	@ApiBearerAuth()
