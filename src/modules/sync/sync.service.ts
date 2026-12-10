@@ -185,7 +185,7 @@ export class SyncService implements OnModuleInit {
 					continue;
 				}
 				const repo = this.dataSource.manager.getRepository(meta.target);
-				const pendingSaveMap = new Map<string, { entity: any; syncUuid: string }>();
+				const pendingSaveMap = new Map<string, { entity: any; syncUuid: string; isNew: boolean }>();
 
 				for (const item of groupItems) {
 					try {
@@ -214,30 +214,85 @@ export class SyncService implements OnModuleInit {
 				const toSave = Array.from(pendingSaveMap.values());
 				if (toSave.length === 0) continue;
 
-				try {
-					const entitiesToSave = toSave.map((x) => x.entity);
-					const saved =
-						this.dataSource.options.type === 'sqlite'
-							? await this.dataSource.transaction(async (txManager) =>
-									txManager.getRepository(meta.target).save(entitiesToSave, { chunk: 250 }),
-								)
-							: await repo.save(entitiesToSave, { chunk: 250 });
-					for (let k = 0; k < toSave.length; k++) {
-						const savedRow = saved[k] || toSave[k].entity;
-						entityCache.set(`${entityName}:${toSave[k].syncUuid}`, savedRow);
+				const newEntries = toSave.filter((x) => x.isNew);
+				const updateEntries = toSave.filter((x) => !x.isNew);
+				const fallbackEntries: typeof toSave = [];
+
+				if (newEntries.length > 0) {
+					const insertChunkSize = Math.max(
+						10,
+						Math.min(150, Math.floor(850 / Math.max(1, meta.columns.length))),
+					);
+					const applyBulkInsert = async (mgr: EntityManager) => {
+						const entityRepo = mgr.getRepository(meta.target);
+						for (let offset = 0; offset < newEntries.length; offset += insertChunkSize) {
+							const slice = newEntries.slice(offset, offset + insertChunkSize);
+							try {
+								await entityRepo
+									.createQueryBuilder()
+									.insert()
+									.into(meta.target)
+									.values(slice.map((x) => x.entity))
+									.execute();
+							} catch (_sliceErr) {
+								fallbackEntries.push(...slice);
+							}
+						}
+						const insertedUuids = newEntries
+							.filter((x) => !fallbackEntries.includes(x))
+							.map((x) => x.syncUuid);
+						if (insertedUuids.length > 0) {
+							for (let uOff = 0; uOff < insertedUuids.length; uOff += 200) {
+								const uSlice = insertedUuids.slice(uOff, uOff + 200);
+								const insertedRows = await entityRepo
+									.createQueryBuilder('e')
+									.withDeleted()
+									.where('e.syncUuid IN (:...uuids)', { uuids: uSlice })
+									.getMany();
+								for (const row of insertedRows as any[]) {
+									if (row?.syncUuid) {
+										entityCache.set(`${entityName}:${row.syncUuid}`, row);
+									}
+								}
+							}
+							applied += insertedUuids.length;
+						}
+					};
+
+					if (this.dataSource.options.type === 'sqlite') {
+						await this.dataSource.transaction(applyBulkInsert);
+					} else {
+						await applyBulkInsert(this.dataSource.manager);
 					}
-					applied += toSave.length;
-				} catch (_bulkErr) {
-					for (const entry of toSave) {
-						try {
-							const savedRow = await repo.save(entry.entity);
-							entityCache.set(`${entityName}:${entry.syncUuid}`, savedRow);
-							applied++;
-						} catch (err: any) {
-							this.logger.warn(
-								`[SyncService] Error aplicando ${entityName} (${entry.syncUuid}): ${err?.message || err}`,
-							);
-							skipped++;
+				}
+
+				const saveEntries = [...updateEntries, ...fallbackEntries];
+				if (saveEntries.length > 0) {
+					try {
+						const entitiesToSave = saveEntries.map((x) => x.entity);
+						const saved =
+							this.dataSource.options.type === 'sqlite'
+								? await this.dataSource.transaction(async (txManager) =>
+										txManager.getRepository(meta.target).save(entitiesToSave, { chunk: 250 }),
+									)
+								: await repo.save(entitiesToSave, { chunk: 250 });
+						for (let k = 0; k < saveEntries.length; k++) {
+							const savedRow = saved[k] || saveEntries[k].entity;
+							entityCache.set(`${entityName}:${saveEntries[k].syncUuid}`, savedRow);
+						}
+						applied += saveEntries.length;
+					} catch (_bulkErr) {
+						for (const entry of saveEntries) {
+							try {
+								const savedRow = await repo.save(entry.entity);
+								entityCache.set(`${entityName}:${entry.syncUuid}`, savedRow);
+								applied++;
+							} catch (err: any) {
+								this.logger.warn(
+									`[SyncService] Error aplicando ${entityName} (${entry.syncUuid}): ${err?.message || err}`,
+								);
+								skipped++;
+							}
 						}
 					}
 				}
@@ -314,7 +369,7 @@ export class SyncService implements OnModuleInit {
 		item: SyncItemPayload,
 		instituteId?: number,
 		cache?: Map<string, any>,
-	): Promise<'skipped' | 'conflict' | { entity: any; syncUuid: string }> {
+	): Promise<'skipped' | 'conflict' | { entity: any; syncUuid: string; isNew: boolean }> {
 		const repo = manager.getRepository(meta.target);
 		const data = item.data || {};
 		const syncUuid = item.syncUuid || data.syncUuid;
@@ -583,7 +638,7 @@ export class SyncService implements OnModuleInit {
 			entityInstance.deletedAt = new Date();
 		}
 
-		return { entity: entityInstance, syncUuid };
+		return { entity: entityInstance, syncUuid, isNew: !existing };
 	}
 
 	private async findBySyncUuid(
@@ -1526,7 +1581,124 @@ export class SyncService implements OnModuleInit {
 				this.clientJob.currentStep = s.key;
 				this.clientJob.stepMessage = s.label;
 
-				if (s.key === 'push' || s.key === 'pull') {
+				if (s.key === 'pull') {
+					const baseUrl = String(params.targetUrl || '').replace(/\/+$/, '');
+					const targetId = `${params.targetType}:${baseUrl}`;
+					let state = await this.stateRepo.findOne({ where: { targetId } });
+					if (!state) {
+						state = this.stateRepo.create({
+							targetId,
+							targetType: params.targetType,
+							targetUrl: baseUrl,
+							lastPullAt: null,
+							lastPushAt: null,
+						});
+						await this.stateRepo.save(state);
+					}
+
+					const syncApiKey = (process.env.SYNC_API_KEY || '').trim();
+					const effectiveAuthHeader = params.remoteAuthToken
+						? params.remoteAuthToken.startsWith('Bearer ')
+							? params.remoteAuthToken
+							: `Bearer ${params.remoteAuthToken}`
+						: params.authHeader;
+					const pullHeaders: Record<string, string> = {
+						'Content-Type': 'application/json',
+						'X-Institute-Id': String(params.instituteId || 1),
+					};
+					if (syncApiKey) pullHeaders['X-Sync-Key'] = syncApiKey;
+					if (effectiveAuthHeader) pullHeaders['Authorization'] = effectiveAuthHeader;
+
+					const since = state.lastPullAt
+						? state.lastPullAt.toISOString()
+						: new Date(0).toISOString();
+
+					const fetchPage = async (limit: number, pageCursor?: string) => {
+						const cursorParam = pageCursor ? `&cursor=${encodeURIComponent(pageCursor)}` : '';
+						const resp = await fetch(
+							`${baseUrl}/api/sync/pull?since=${encodeURIComponent(since)}&limit=${limit}${cursorParam}`,
+							{ headers: pullHeaders },
+						);
+						if (!resp.ok) {
+							throw new BadRequestException(`Error en pull remoto (${resp.status})`);
+						}
+						return resp.json();
+					};
+
+					let batchSize = 600;
+					const maxBatchSize = 1500;
+					let batchCount = 0;
+					let totalMoved = 0;
+					let nextPagePromise: Promise<any> | null = fetchPage(batchSize, undefined);
+
+					while (nextPagePromise && batchCount < 10000) {
+						if (this.clientJob.cancelRequested) {
+							this.clientJob.currentStep = 'cancelled';
+							this.clientJob.stepMessage = 'Sincronización pausada por el usuario.';
+							this.clientJob.finishedAt = new Date().toISOString();
+							this.clientJob.isSyncing = false;
+							return;
+						}
+
+						batchCount++;
+						const t0 = Date.now();
+						const data: any = await nextPagePromise;
+						const fetchElapsed = Date.now() - t0;
+
+						if (fetchElapsed < 2500) {
+							batchSize = Math.min(maxBatchSize, Math.round(batchSize * 1.4));
+						} else if (fetchElapsed > 5500) {
+							batchSize = Math.max(150, Math.round(batchSize * 0.65));
+						}
+
+						const hasMore = Boolean(data?.hasMore && data?.nextCursor);
+						// Pipelining: iniciar la descarga de la siguiente página mientras SQLite guarda la actual
+						nextPagePromise =
+							hasMore && !this.clientJob.cancelRequested
+								? fetchPage(batchSize, data.nextCursor)
+								: null;
+
+						const items: SyncItemPayload[] = data?.items || [];
+						if (items.length > 0) {
+							await this.applyRemoteBatch(
+								{ deviceId: 'remote', items },
+								params.instituteId,
+							);
+						}
+
+						if (!hasMore && data?.serverTime) {
+							state.lastPullAt = new Date(data.serverTime);
+							await this.stateRepo.save(state);
+						}
+
+						totalMoved += items.length;
+						if (totalMoved > 0) {
+							this.clientJob.stepMessage = `${s.label} (${totalMoved.toLocaleString()} descargados)`;
+						}
+
+						const stepStart = Math.round((i / totalSteps) * 100);
+						const stepEnd = Math.round(((i + 1) / totalSteps) * 100);
+						if (hasMore) {
+							const span = Math.max(stepEnd - stepStart - 1, 1);
+							this.clientJob.progress = Math.min(
+								stepEnd - 2,
+								stepStart + Math.floor((batchCount / (batchCount + 8)) * span),
+							);
+						} else {
+							this.clientJob.progress = stepEnd;
+						}
+
+						this.clientJob.results.pull = {
+							step: 'pull',
+							pulled: items.length,
+							hasMore,
+							totalMoved,
+							lastPullAt: state.lastPullAt,
+						};
+
+						await new Promise((resolve) => setTimeout(resolve, 10));
+					}
+				} else if (s.key === 'push') {
 					let cursor: string | undefined = undefined;
 					let since: string | undefined = undefined;
 					let cutoff: string | undefined = undefined;
@@ -1534,8 +1706,8 @@ export class SyncService implements OnModuleInit {
 					let batchCount = 0;
 					let totalMoved = 0;
 					let stepTotal = 0;
-					let batchSize = s.key === 'pull' ? 500 : 150;
-					const maxBatchSize = s.key === 'pull' ? 1500 : 400;
+					let batchSize = 150;
+					const maxBatchSize = 400;
 
 					while (hasMore && batchCount < 10000) {
 						if (this.clientJob.cancelRequested) {
@@ -1571,18 +1743,17 @@ export class SyncService implements OnModuleInit {
 						if (typeof data?.totalToPush === 'number') {
 							stepTotal = data.totalToPush;
 						}
-						totalMoved += Number(s.key === 'pull' ? data?.pulled : data?.pushed) || 0;
+						totalMoved += Number(data?.pushed) || 0;
 						hasMore = Boolean(data?.hasMore && data?.nextCursor);
 						cursor = data?.nextCursor || undefined;
 						if (!since && data?.since) since = data.since;
 						if (!cutoff && data?.cutoff) cutoff = data.cutoff;
 
-						if (stepTotal > 0 && s.key === 'push') {
+						if (stepTotal > 0) {
 							const faltan = Math.max(stepTotal - totalMoved, 0);
 							this.clientJob.stepMessage = `${s.label} (${totalMoved.toLocaleString()} de ${stepTotal.toLocaleString()} — faltan ${faltan.toLocaleString()})`;
 						} else if (totalMoved > 0) {
-							const verb = s.key === 'pull' ? 'descargados' : 'enviados';
-							this.clientJob.stepMessage = `${s.label} (${totalMoved.toLocaleString()} ${verb})`;
+							this.clientJob.stepMessage = `${s.label} (${totalMoved.toLocaleString()} enviados)`;
 						}
 
 						const stepStart = Math.round((i / totalSteps) * 100);
