@@ -15,13 +15,13 @@ export class EnsureSyncInfraTables1796800000001 implements MigrationInterface {
 					columns: [
 						{
 							name: 'id',
-							type: isPostgres ? 'serial' : 'integer',
+							type: 'integer',
 							isPrimary: true,
 							isGenerated: true,
 							generationStrategy: 'increment',
 						},
 						{ name: 'entityName', type: 'varchar', length: '100', isNullable: false },
-						{ name: 'recordId', type: 'int', isNullable: true },
+						{ name: 'recordId', type: 'integer', isNullable: true },
 						{ name: 'syncUuid', type: 'varchar', length: '36', isNullable: false },
 						{ name: 'operation', type: 'varchar', length: '16', isNullable: false },
 						{ name: 'payloadJson', type: 'text', isNullable: false },
@@ -40,7 +40,7 @@ export class EnsureSyncInfraTables1796800000001 implements MigrationInterface {
 					columns: [
 						{
 							name: 'id',
-							type: isPostgres ? 'serial' : 'integer',
+							type: 'integer',
 							isPrimary: true,
 							isGenerated: true,
 							generationStrategy: 'increment',
@@ -64,7 +64,7 @@ export class EnsureSyncInfraTables1796800000001 implements MigrationInterface {
 					columns: [
 						{
 							name: 'id',
-							type: isPostgres ? 'serial' : 'integer',
+							type: 'integer',
 							isPrimary: true,
 							isGenerated: true,
 							generationStrategy: 'increment',
@@ -73,7 +73,7 @@ export class EnsureSyncInfraTables1796800000001 implements MigrationInterface {
 						{ name: 'relativePath', type: 'varchar', length: '500', isNullable: false },
 						{ name: 'filename', type: 'varchar', length: '255', isNullable: true },
 						{ name: 'mimeType', type: 'varchar', length: '120', isNullable: true },
-						{ name: 'size', type: 'int', default: 0 },
+						{ name: 'size', type: 'integer', default: 0 },
 						{ name: 'uploadedToTarget', type: 'boolean', default: false },
 						{ name: 'uploadedTargetsJson', type: 'text', isNullable: true },
 						{ name: 'createdAt', type: dateColType, default: nowDefault },
