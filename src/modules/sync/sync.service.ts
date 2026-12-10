@@ -133,14 +133,19 @@ export class SyncService {
 		let conflicts = 0;
 
 		await runInsideSyncApply(async () => {
-			await this.dataSource.transaction(async (manager) => {
-				for (const item of sorted) {
-					const res = await this.applySingleItem(manager, item, instituteId);
+			for (const item of sorted) {
+				try {
+					const res = await this.applySingleItem(this.dataSource.manager, item, instituteId);
 					if (res === 'applied') applied++;
 					else if (res === 'conflict') conflicts++;
 					else skipped++;
+				} catch (err: any) {
+					this.logger.warn(
+						`[SyncService] Omitiendo item ${item?.entityName} (${item?.syncUuid}): ${err?.message || err}`,
+					);
+					skipped++;
 				}
-			});
+			}
 		}, dto.deviceId);
 
 		return {
@@ -191,6 +196,16 @@ export class SyncService {
 			.where('e.syncUuid = :syncUuid', { syncUuid })
 			.getOne();
 
+		// Si es la propia institución, emparejar por instituteId aunque difiera el syncUuid inicial
+		if (!existing && meta.name === 'Institute' && instituteId) {
+			existing = await repo
+				.createQueryBuilder('e')
+				.withDeleted()
+				.where('e.id = :instId', { instId: instituteId })
+				.getOne()
+				.catch(() => null);
+		}
+
 		// Deduplicación de identidad en User (por code / document dentro del mismo instituto)
 		if (!existing && meta.name === 'User') {
 			if (data.code) {
@@ -206,6 +221,36 @@ export class SyncService {
 					qb.innerJoin('u.institute', 'inst').andWhere('inst.id = :instId', { instId: instituteId });
 				}
 				existing = await qb.getOne();
+			}
+		}
+
+		// Deduplicación genérica por columnas únicas (ej. EducationLevel.code, GovernanceRoleCatalog.code, SurveyTemplate.code)
+		if (!existing) {
+			const uniqueColNames = new Set<string>();
+			for (const uniq of meta.uniques || []) {
+				if (uniq.columns.length === 1) {
+					uniqueColNames.add(uniq.columns[0].propertyName);
+				}
+			}
+			for (const idx of meta.indices || []) {
+				if (idx.isUnique && idx.columns.length === 1) {
+					uniqueColNames.add(idx.columns[0].propertyName);
+				}
+			}
+			const hasInstCol = meta.columns.some((c) => c.propertyName === 'instituteId');
+			for (const colProp of uniqueColNames) {
+				if (colProp === 'id' || colProp === 'syncUuid') continue;
+				const val = data[colProp];
+				if (val === undefined || val === null || val === '') continue;
+				const qb = repo
+					.createQueryBuilder('e')
+					.withDeleted()
+					.where(`e.${colProp} = :val`, { val });
+				if (instituteId && hasInstCol) {
+					qb.andWhere('e.instituteId = :instId', { instId: instituteId });
+				}
+				existing = await qb.getOne().catch(() => null);
+				if (existing) break;
 			}
 		}
 
@@ -561,7 +606,21 @@ export class SyncService {
 			const allowed = this.applyInstituteFilter(qb, meta, instituteId);
 			if (!allowed) continue;
 
-			const rows = await qb.getMany();
+			let rows: any[] = [];
+			try {
+				rows = await qb.getMany();
+			} catch (err: any) {
+				const msg = String(err?.message || err || '');
+				if (
+					msg.includes('no such table') ||
+					msg.includes('does not exist') ||
+					msg.includes('no such column')
+				) {
+					this.logger.warn(`[SyncService] Omitiendo entidad '${entityName}' en pullChanges: ${msg}`);
+					continue;
+				}
+				throw err;
+			}
 			if (rows.length > remaining) {
 				hasMore = true;
 				rows.pop();
