@@ -104,11 +104,14 @@ export class FilesController {
 	}
 
 	@Get('uploads/test/:quizId/:name')
-	getTestScanFile(
+	async getTestScanFile(
 		@Param('quizId') quizId: string,
 		@Param('name') name: string,
 		@Res({ passthrough: true }) res: Response,
-	): StreamableFile {
+	): Promise<StreamableFile> {
+		const safeQuiz = String(quizId || '').replace(/[/\\]/g, '');
+		const safeName = String(name || '').replace(/[/\\]/g, '');
+		await this.filesService.ensureLocalFileOnDemand(`test/${safeQuiz}/${safeName}`);
 		return this.filesService.getTestScanStream(quizId, name, res);
 	}
 
@@ -142,19 +145,24 @@ export class FilesController {
 	}
 
 	@Get('uploads/OMR/templates/:name')
-	getOmrTemplateFile(
+	async getOmrTemplateFile(
 		@Param('name') name: string,
 		@Res({ passthrough: true }) res: Response,
-	): StreamableFile {
+	): Promise<StreamableFile> {
+		const safeName = String(name || '').replace(/[/\\]/g, '');
+		await this.filesService.ensureLocalFileOnDemand(`OMR/templates/${safeName}`);
 		return this.filesService.getOmrTemplateStream(name, res);
 	}
 
 	@Get('uploads/surveys/:id/:name')
-	getSurveyScanFile(
+	async getSurveyScanFile(
 		@Param('id') id: string,
 		@Param('name') name: string,
 		@Res({ passthrough: true }) res: Response,
-	): StreamableFile {
+	): Promise<StreamableFile> {
+		const safeId = String(id || '').replace(/[/\\]/g, '');
+		const safeName = String(name || '').replace(/[/\\]/g, '');
+		await this.filesService.ensureLocalFileOnDemand(`surveys/${safeId}/${safeName}`);
 		return this.filesService.getSurveyScanStream(id, name, res);
 	}
 
@@ -171,9 +179,13 @@ export class FilesController {
 		const safeName = name.replace(/[/\\]/g, '');
 		const relPath = `inst_${safeInst}/${safeName}`;
 		const filePath = join(this.filesService.getUploadDir(), relPath);
-		const existsLocally = existsSync(filePath);
+		let existsLocally = existsSync(filePath);
 		const existsRemotely =
 			!existsLocally && (await this.filesService.existsInStorage(relPath));
+
+		if (!existsLocally && !existsRemotely) {
+			existsLocally = await this.filesService.ensureLocalFileOnDemand(relPath);
+		}
 
 		if (!existsLocally && !existsRemotely) {
 			throw new NotFoundException(`The file ${name} does not exist`);
@@ -197,11 +209,15 @@ export class FilesController {
 	}
 
 	@Get('uploads/:name')
-	getFile(
+	async getFile(
 		@Param('name') name: string,
 		@Res({ passthrough: true }) res: Response,
-	): StreamableFile {
-		const filePath = join(this.filesService.getUploadDir(), name);
+	): Promise<StreamableFile> {
+		const safeName = String(name || '').replace(/[/\\]/g, '');
+		const filePath = join(this.filesService.getUploadDir(), safeName);
+		if (!existsSync(filePath)) {
+			await this.filesService.ensureLocalFileOnDemand(safeName);
+		}
 		if (existsSync(filePath)) {
 			const fileExtension = extname(name).toLowerCase();
 			let contentType = 'application/octet-stream'; // Default

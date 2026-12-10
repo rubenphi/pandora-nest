@@ -108,6 +108,25 @@ export class SyncController {
 
 	@ApiBearerAuth()
 	@UseGuards(SyncAuthGuard)
+	@Get('files/manifest')
+	async getFilesManifest(
+		@User() user: any,
+		@Query('scope') scope?: string,
+		@Query('userSyncUuid') userSyncUuid?: string,
+	) {
+		const instituteId = resolveUserInstituteId(user);
+		const safeScope = scope === 'my_load' ? 'my_load' : 'all';
+		const authUserId = Number(user?.id) > 0 ? Number(user.id) : undefined;
+		return this.syncService.getFilesManifest(
+			instituteId,
+			safeScope,
+			userSyncUuid,
+			authUserId,
+		);
+	}
+
+	@ApiBearerAuth()
+	@UseGuards(SyncAuthGuard)
 	@Get('files/:sha256')
 	async downloadFile(
 		@Param('sha256') sha256: string,
@@ -137,6 +156,8 @@ export class SyncController {
 			since?: string;
 			cutoff?: string;
 			batchSize?: number;
+			mediaScope?: 'all' | 'my_load';
+			userSyncUuid?: string;
 			remoteAuthToken?: string;
 		},
 		@User() user: any,
@@ -155,6 +176,8 @@ export class SyncController {
 			since: body.since,
 			cutoff: body.cutoff,
 			batchSize: body.batchSize,
+			mediaScope: body.mediaScope,
+			userSyncUuid: body.userSyncUuid || user?.syncUuid,
 		});
 	}
 
@@ -170,6 +193,8 @@ export class SyncController {
 			includeFiles?: boolean;
 			year?: number;
 			includeBase?: boolean;
+			mediaScope?: 'all' | 'my_load';
+			userSyncUuid?: string;
 			remoteAuthToken?: string;
 		},
 		@User() user: any,
@@ -184,6 +209,8 @@ export class SyncController {
 			includeFiles: body.includeFiles !== false,
 			year: body.year ? Number(body.year) : undefined,
 			includeBase: body.includeBase,
+			mediaScope: body.mediaScope,
+			userSyncUuid: body.userSyncUuid || user?.syncUuid,
 			authHeader,
 			remoteAuthToken: body.remoteAuthToken,
 			instituteId,

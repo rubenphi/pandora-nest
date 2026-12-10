@@ -12,7 +12,7 @@ import { SyncFileManifest } from '../sync/entities/sync-file-manifest.entity';
 import { CloudStorageService } from '../../common/services/cloud-storage.service';
 import { MulterModuleOptions } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
-import { extname, join, basename } from 'path';
+import { extname, join, basename, dirname, normalize } from 'path';
 import { unlink } from 'fs/promises';
 import {
 	existsSync,
@@ -36,10 +36,86 @@ const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v']);
 
 @Injectable()
 export class FilesService {
+	private readonly inFlightOnDemand = new Map<string, Promise<boolean>>();
+
 	constructor(
 		@Optional() @InjectDataSource() private readonly dataSource?: DataSource,
 		@Optional() private readonly cloudStorage?: CloudStorageService,
 	) {}
+
+	/**
+	 * Descarga un archivo puntual bajo demanda desde el servidor LAN o Nube configurado
+	 * cuando no existe localmente en el dispositivo, evitando descargas duplicadas simultáneas.
+	 */
+	public async ensureLocalFileOnDemand(relPath: string): Promise<boolean> {
+		const safeRel = normalize(relPath || '')
+			.replace(/^(\.\.(\/|\\|$))+/, '')
+			.replace(/\\/g, '/')
+			.replace(/^\/+/, '');
+		if (!safeRel || safeRel.startsWith('informes/')) return false;
+
+		const localPath = join(this.getUploadDir(), safeRel);
+		if (existsSync(localPath)) return true;
+
+		const dbType = (process.env.DB_TYPE || 'sqlite').toLowerCase();
+		if (dbType !== 'sqlite' || this.isGcsEnabled()) {
+			return false;
+		}
+
+		const existingPromise = this.inFlightOnDemand.get(safeRel);
+		if (existingPromise) {
+			return existingPromise;
+		}
+
+		const job = (async () => {
+			try {
+				const candidateUrls: string[] = [];
+				if (this.dataSource) {
+					const states: Array<{ targetUrl?: string }> = await this.dataSource
+						.query('SELECT targetUrl FROM sync_state WHERE targetUrl IS NOT NULL ORDER BY lastPullAt DESC, id DESC')
+						.catch(() => []);
+					for (const s of states) {
+						const clean = String(s?.targetUrl || '').trim().replace(/\/+$/, '');
+						if (clean && !candidateUrls.includes(clean)) {
+							candidateUrls.push(clean);
+						}
+					}
+				}
+				const defaultCloud = (
+					process.env.CLOUD_SYNC_URL ||
+					'https://pandora-backend-1020590110632.us-central1.run.app'
+				)
+					.trim()
+					.replace(/\/+$/, '');
+				if (defaultCloud && !candidateUrls.includes(defaultCloud)) {
+					candidateUrls.push(defaultCloud);
+				}
+
+				for (const targetUrl of candidateUrls) {
+					try {
+						const resp = await fetch(
+							`${targetUrl}/files/uploads/${encodeURI(safeRel)}`,
+							{ signal: AbortSignal.timeout(15000) },
+						);
+						if (!resp.ok) continue;
+						const buf = Buffer.from(await resp.arrayBuffer());
+						const dir = dirname(localPath);
+						if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+						writeFileSync(localPath, buf);
+						return true;
+					} catch (_) {
+						// Intentar siguiente destino si el actual no responde
+					}
+				}
+				return false;
+			} finally {
+				this.inFlightOnDemand.delete(safeRel);
+			}
+		})();
+
+		this.inFlightOnDemand.set(safeRel, job);
+		return job;
+	}
 
 	public isGcsEnabled(): boolean {
 		return Boolean(this.cloudStorage?.isGcsEnabled());

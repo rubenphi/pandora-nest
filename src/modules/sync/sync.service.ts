@@ -1137,6 +1137,242 @@ export class SyncService implements OnModuleInit {
 		return { missing, present };
 	}
 
+	public async getFilesManifest(
+		instituteId?: number,
+		scope: 'all' | 'my_load' = 'all',
+		userSyncUuid?: string,
+		authUserId?: number,
+	) {
+		if (!this.cloudStorage.isGcsEnabled()) {
+			await this.indexLocalUploads(instituteId);
+		}
+		const qb = this.fileManifestRepo
+			.createQueryBuilder('m')
+			.orderBy('m.id', 'ASC');
+		if (instituteId) {
+			qb.where('(m.instituteId = :instId OR m.instituteId IS NULL)', {
+				instId: Number(instituteId),
+			});
+		}
+		const rows = await qb.getMany();
+		let candidates = rows.filter(
+			(m) => m.relativePath && !m.relativePath.startsWith('informes/'),
+		);
+
+		if (scope === 'my_load') {
+			const allowedCorpus = await this.buildUserMediaCorpus(
+				instituteId,
+				userSyncUuid,
+				authUserId,
+			);
+			candidates = candidates.filter((m) => {
+				if (m.relativePath && allowedCorpus.includes(m.relativePath)) return true;
+				if (m.filename && allowedCorpus.includes(m.filename)) return true;
+				return false;
+			});
+		}
+
+		const files = candidates.map((m) => ({
+			sha256: m.sha256,
+			relativePath: m.relativePath,
+			filename: m.filename,
+			mimeType: m.mimeType,
+			size: Number(m.size) || 0,
+		}));
+		return { files };
+	}
+
+	private async buildUserMediaCorpus(
+		instituteId?: number,
+		userSyncUuid?: string,
+		authUserId?: number,
+	): Promise<string> {
+		const chunks: string[] = [];
+		const pushRowStrings = (row: Record<string, any> | null | undefined) => {
+			if (!row) return;
+			for (const val of Object.values(row)) {
+				if (typeof val === 'string' && val.length > 0) {
+					chunks.push(val);
+				}
+			}
+		};
+
+		// 1. Branding institucional (logos, sellos y firmas para reportes PDF)
+		if (instituteId) {
+			const instRow = await this.dataSource
+				.query('SELECT * FROM institute WHERE id = $1', [Number(instituteId)])
+				.catch(() =>
+					this.dataSource
+						.query('SELECT * FROM institute WHERE id = ?', [Number(instituteId)])
+						.catch(() => []),
+				);
+			if (Array.isArray(instRow)) {
+				instRow.forEach((r) => pushRowStrings(r));
+			}
+		}
+
+		// 2. Resolver usuario destino
+		let targetUser: any = null;
+		const userRepo = this.dataSource.getRepository('User');
+		if (userSyncUuid) {
+			targetUser = await userRepo
+				.createQueryBuilder('u')
+				.where('u.syncUuid = :su', { su: userSyncUuid })
+				.getOne()
+				.catch(() => null);
+		}
+		if (!targetUser && authUserId && authUserId > 0) {
+			targetUser = await userRepo
+				.createQueryBuilder('u')
+				.where('u.id = :uid', { uid: authUserId })
+				.getOne()
+				.catch(() => null);
+		}
+		if (!targetUser) {
+			return chunks.join('\n');
+		}
+
+		const userId = Number(targetUser.id);
+		const userRol = String(targetUser.rol || '').toLowerCase();
+
+		// 3. Determinar lecciones de la carga académica del docente (o cursos del estudiante)
+		const lessonIdSet = new Set<number>();
+		try {
+			const catRows = await this.dataSource
+				.getRepository('CourseAreaTeacher')
+				.createQueryBuilder('cat')
+				.leftJoinAndSelect('cat.course', 'course')
+				.leftJoinAndSelect('cat.area', 'area')
+				.where('cat.teacherId = :uid', { uid: userId })
+				.getMany();
+
+			const pairs = catRows
+				.filter((r: any) => r.course?.id && r.area?.id)
+				.map((r: any) => ({ courseId: Number(r.course.id), areaId: Number(r.area.id) }));
+
+			if (pairs.length > 0) {
+				const lqb = this.dataSource
+					.getRepository('Lesson')
+					.createQueryBuilder('l')
+					.select(['l.id']);
+				const conds = pairs.map(
+					(_p, idx) => `(l.courseId = :cid${idx} AND l.areaId = :aid${idx})`,
+				);
+				const paramsObj: Record<string, number> = {};
+				pairs.forEach((p, idx) => {
+					paramsObj[`cid${idx}`] = p.courseId;
+					paramsObj[`aid${idx}`] = p.areaId;
+				});
+				lqb.where(`(${conds.join(' OR ')})`, paramsObj);
+				const assignedLessons = await lqb.getMany();
+				assignedLessons.forEach((l: any) => lessonIdSet.add(Number(l.id)));
+			}
+
+			// Lecciones donde es autor directo
+			const ownLessons = await this.dataSource
+				.getRepository('Lesson')
+				.createQueryBuilder('l')
+				.select(['l.id'])
+				.where('l.authorId = :uid', { uid: userId })
+				.getMany();
+			ownLessons.forEach((l: any) => lessonIdSet.add(Number(l.id)));
+
+			// Si es estudiante, incluir lecciones de sus cursos matriculados
+			if (userRol === 'student') {
+				const utcRows = await this.dataSource
+					.getRepository('UserToCourse')
+					.createQueryBuilder('utc')
+					.leftJoinAndSelect('utc.course', 'course')
+					.where('utc.userId = :uid', { uid: userId })
+					.getMany();
+				const courseIds = utcRows
+					.map((r: any) => Number(r.course?.id))
+					.filter((id) => Number.isFinite(id) && id > 0);
+				if (courseIds.length > 0) {
+					const studentLessons = await this.dataSource
+						.getRepository('Lesson')
+						.createQueryBuilder('l')
+						.select(['l.id'])
+						.where('l.courseId IN (:...cids)', { cids: courseIds })
+						.getMany();
+					studentLessons.forEach((l: any) => lessonIdSet.add(Number(l.id)));
+				}
+			}
+		} catch (_) {}
+
+		const lessonIds = Array.from(lessonIdSet);
+		if (lessonIds.length === 0) {
+			return chunks.join('\n');
+		}
+
+		// 4. Recolectar referencias multimedia de esas lecciones
+		try {
+			const materials = await this.dataSource
+				.getRepository('Material')
+				.createQueryBuilder('m')
+				.where('m.lessonId IN (:...lids)', { lids: lessonIds })
+				.getMany();
+			materials.forEach((m: any) => pushRowStrings(m));
+		} catch (_) {}
+
+		try {
+			const lessonItems = await this.dataSource
+				.getRepository('LessonItem')
+				.createQueryBuilder('li')
+				.where('li.lessonId IN (:...lids)', { lids: lessonIds })
+				.getMany();
+			lessonItems.forEach((li: any) => pushRowStrings(li));
+		} catch (_) {}
+
+		try {
+			const activities = await this.dataSource
+				.getRepository('Activity')
+				.createQueryBuilder('a')
+				.where('a.lessonId IN (:...lids)', { lids: lessonIds })
+				.getMany();
+			activities.forEach((a: any) => pushRowStrings(a));
+			const activityIds = activities.map((a: any) => Number(a.id)).filter((id) => id > 0);
+			if (activityIds.length > 0) {
+				const evQb = this.dataSource
+					.getRepository('ActivityEvidence')
+					.createQueryBuilder('ae')
+					.where('ae.activityId IN (:...aids)', { aids: activityIds });
+				if (userRol === 'student') {
+					evQb.andWhere('ae.studentId = :uid', { uid: userId });
+				}
+				const evidences = await evQb.getMany();
+				evidences.forEach((ev: any) => pushRowStrings(ev));
+			}
+		} catch (_) {}
+
+		try {
+			const quizzes = await this.dataSource
+				.getRepository('Quiz')
+				.createQueryBuilder('q')
+				.where('q.lessonId IN (:...lids)', { lids: lessonIds })
+				.getMany();
+			quizzes.forEach((q: any) => pushRowStrings(q));
+			const quizIds = quizzes.map((q: any) => Number(q.id)).filter((id) => id > 0);
+			if (quizIds.length > 0) {
+				const scans = await this.dataSource
+					.getRepository('QuizScan')
+					.createQueryBuilder('qs')
+					.where('qs.quizId IN (:...qids)', { qids: quizIds })
+					.getMany();
+				scans.forEach((qs: any) => pushRowStrings(qs));
+
+				const questions = await this.dataSource
+					.getRepository('Question')
+					.createQueryBuilder('qu')
+					.where('qu.quizId IN (:...qids)', { qids: quizIds })
+					.getMany();
+				questions.forEach((qu: any) => pushRowStrings(qu));
+			}
+		} catch (_) {}
+
+		return chunks.join('\n');
+	}
+
 	public async saveUploadedFile(
 		file: Express.Multer.File,
 		expectedSha256?: string,
@@ -1232,6 +1468,8 @@ export class SyncService implements OnModuleInit {
 		since?: string;
 		cutoff?: string;
 		batchSize?: number;
+		mediaScope?: 'all' | 'my_load';
+		userSyncUuid?: string;
 	}) {
 		const baseUrl = String(params.targetUrl || '').replace(/\/+$/, '');
 		if (!baseUrl) {
@@ -1430,7 +1668,72 @@ export class SyncService implements OnModuleInit {
 		}
 
 		if (params.step === 'download_files') {
-			// Descargar archivos referenciados en ActivityEvidence de esta institución que no existan localmente
+			const localManifests = await this.indexLocalUploads(params.instituteId);
+			const localHashes = new Set(localManifests.map((m) => m.sha256));
+			let downloaded = 0;
+
+			const effectiveScope: 'all' | 'my_load' =
+				params.mediaScope ||
+				(this.networkDiscovery.getNodeRole() === 'lan_server' ? 'all' : 'my_load');
+			const scopeParams = new URLSearchParams({ scope: effectiveScope });
+			if (params.userSyncUuid) {
+				scopeParams.set('userSyncUuid', params.userSyncUuid);
+			}
+
+			const manifestResp = await fetch(
+				`${baseUrl}/api/sync/files/manifest?${scopeParams.toString()}`,
+				{ headers },
+			).catch(() => null);
+
+			if (manifestResp && manifestResp.ok) {
+				const manifestData: any = await manifestResp.json();
+				const remoteFiles: Array<{
+					sha256: string;
+					relativePath: string;
+					filename?: string;
+					mimeType?: string;
+					size?: number;
+				}> = Array.isArray(manifestData?.files) ? manifestData.files : [];
+
+				for (const item of remoteFiles) {
+					if (!item?.sha256 || !item?.relativePath) continue;
+					const safeRel = normalize(item.relativePath)
+						.replace(/^(\.\.(\/|\\|$))+/, '')
+						.replace(/\\/g, '/');
+					if (!safeRel || safeRel.startsWith('informes/')) continue;
+
+					const localPath = join(getUploadsDir(), safeRel);
+					if (existsSync(localPath) && localHashes.has(item.sha256)) {
+						continue;
+					}
+					if (existsSync(localPath)) {
+						continue;
+					}
+
+					const fileResp = await fetch(
+						`${baseUrl}/api/sync/files/${encodeURIComponent(item.sha256)}`,
+						{
+							headers: {
+								'X-Institute-Id': String(params.instituteId || 1),
+								...(syncApiKey ? { 'X-Sync-Key': syncApiKey } : {}),
+								...(effectiveAuthHeader ? { Authorization: effectiveAuthHeader } : {}),
+							},
+						},
+					).catch(() => null);
+
+					if (fileResp && fileResp.ok) {
+						const arrayBuf = await fileResp.arrayBuffer();
+						const dir = dirname(localPath);
+						if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+						writeFileSync(localPath, Buffer.from(arrayBuf));
+						downloaded++;
+					}
+				}
+				await this.indexLocalUploads(params.instituteId);
+				return { step: 'download_files', downloaded };
+			}
+
+			// Respaldo legacy si el servidor remoto aún no expone /api/sync/files/manifest
 			const evQb = this.dataSource
 				.getRepository('ActivityEvidence')
 				.createQueryBuilder('ae')
@@ -1440,7 +1743,6 @@ export class SyncService implements OnModuleInit {
 				evQb.andWhere('ae.instituteId = :instId', { instId: params.instituteId });
 			}
 			const evidences = await evQb.getMany().catch(() => []);
-			let downloaded = 0;
 
 			for (const ev of evidences) {
 				const rawUrl: string = ev.pdfUrl || '';
@@ -1453,7 +1755,7 @@ export class SyncService implements OnModuleInit {
 					headers: {
 						'X-Institute-Id': String(params.instituteId || 1),
 						...(syncApiKey ? { 'X-Sync-Key': syncApiKey } : {}),
-						...(params.authHeader ? { Authorization: params.authHeader } : {}),
+						...(effectiveAuthHeader ? { Authorization: effectiveAuthHeader } : {}),
 					},
 				}).catch(() => null);
 
@@ -1592,6 +1894,8 @@ export class SyncService implements OnModuleInit {
 		includeFiles?: boolean;
 		year?: number;
 		includeBase?: boolean;
+		mediaScope?: 'all' | 'my_load';
+		userSyncUuid?: string;
 		authHeader?: string;
 		remoteAuthToken?: string;
 		instituteId?: number;
@@ -1632,6 +1936,8 @@ export class SyncService implements OnModuleInit {
 		includeFiles?: boolean;
 		year?: number;
 		includeBase?: boolean;
+		mediaScope?: 'all' | 'my_load';
+		userSyncUuid?: string;
 		authHeader?: string;
 		remoteAuthToken?: string;
 		instituteId?: number;
@@ -1890,6 +2196,8 @@ export class SyncService implements OnModuleInit {
 						authHeader: params.authHeader,
 						remoteAuthToken: params.remoteAuthToken,
 						instituteId: params.instituteId,
+						mediaScope: params.mediaScope,
+						userSyncUuid: params.userSyncUuid,
 					});
 					this.clientJob.results[s.key] = data;
 					this.clientJob.progress = Math.round(((i + 1) / totalSteps) * 100);
