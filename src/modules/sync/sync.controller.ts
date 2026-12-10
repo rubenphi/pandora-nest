@@ -55,14 +55,28 @@ export class SyncController {
 		@Query('since') since?: string,
 		@Query('limit') limit?: string,
 		@Query('cursor') cursor?: string,
+		@Query('year') year?: string,
+		@Query('includeBase') includeBase?: string,
 	) {
 		const instituteId = resolveUserInstituteId(user);
+		const parsedYear = year ? Number(year) : undefined;
+		const includeBaseFlag = includeBase === 'false' ? false : true;
 		return this.syncService.pullChanges(
 			since,
 			limit ? Number(limit) : 500,
 			instituteId,
 			cursor,
+			parsedYear && Number.isFinite(parsedYear) ? parsedYear : undefined,
+			includeBaseFlag,
 		);
+	}
+
+	@ApiBearerAuth()
+	@UseGuards(SyncAuthGuard)
+	@Get('years')
+	async getAvailableYears(@User() user: any) {
+		const instituteId = resolveUserInstituteId(user);
+		return this.syncService.getAvailableYears(instituteId);
 	}
 
 	@ApiBearerAuth()
@@ -154,6 +168,8 @@ export class SyncController {
 			targetType: 'lan' | 'cloud';
 			direction?: 'both' | 'upload' | 'download';
 			includeFiles?: boolean;
+			year?: number;
+			includeBase?: boolean;
 			remoteAuthToken?: string;
 		},
 		@User() user: any,
@@ -166,6 +182,32 @@ export class SyncController {
 			targetType: body.targetType || 'lan',
 			direction: body.direction || 'both',
 			includeFiles: body.includeFiles !== false,
+			year: body.year ? Number(body.year) : undefined,
+			includeBase: body.includeBase,
+			authHeader,
+			remoteAuthToken: body.remoteAuthToken,
+			instituteId,
+		});
+	}
+
+	@ApiBearerAuth()
+	@UseGuards(JwtAuthGuard)
+	@Post('client/years')
+	getRemoteAvailableYears(
+		@Body()
+		body: {
+			targetUrl: string;
+			targetType: 'lan' | 'cloud';
+			remoteAuthToken?: string;
+		},
+		@User() user: any,
+		@Req() req: Request,
+	) {
+		const instituteId = resolveUserInstituteId(user);
+		const authHeader = req.headers['authorization'];
+		return this.syncService.fetchRemoteAvailableYears({
+			targetUrl: body.targetUrl,
+			targetType: body.targetType || 'lan',
 			authHeader,
 			remoteAuthToken: body.remoteAuthToken,
 			instituteId,

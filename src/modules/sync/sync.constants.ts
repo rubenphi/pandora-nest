@@ -71,4 +71,27 @@ export const SYNC_INFRA_ENTITIES = new Set([
 	'SyncFileManifest',
 ]);
 
+/**
+ * Entidades estructurales / base que siempre se descargan en la sincronización inicial
+ * sin filtrar por año lectivo.
+ */
+export const SYNC_BASE_ENTITIES = new Set([
+	'Institute',
+	'Sede',
+	'EducationLevel',
+	'EducationGradeLevel',
+	'Period',
+	'Area',
+	'User',
+	'UserGuardian',
+	'Invitation',
+	'FixedOrderGrant',
+	'InvitationAudit',
+	'BrandingAudit',
+	'Course',
+	'CourseArea',
+	'GovernanceRoleCatalog',
+	'SurveyTemplate',
+]);
+
 export const SYNC_SCHEMA_VERSION = 1;

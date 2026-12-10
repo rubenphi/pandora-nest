@@ -26,7 +26,7 @@ import { getInstituteUploadsDir, getUploadsDir } from '../../common/utils/paths.
 import { SyncFileManifest } from './entities/sync-file-manifest.entity';
 import { SyncOutbox } from './entities/sync-outbox.entity';
 import { SyncState } from './entities/sync-state.entity';
-import { SYNC_ENTITY_ORDER, SYNC_SCHEMA_VERSION } from './sync.constants';
+import { SYNC_BASE_ENTITIES, SYNC_ENTITY_ORDER, SYNC_SCHEMA_VERSION } from './sync.constants';
 import { runInsideSyncApply } from './sync.context';
 
 export interface SyncFkRef {
@@ -742,6 +742,88 @@ export class SyncService implements OnModuleInit {
 		return globalCatalogs.has(meta.name);
 	}
 
+	private applyYearFilter(
+		qb: SelectQueryBuilder<any>,
+		meta: EntityMetadata,
+		year?: number,
+		includeBase = true,
+	): boolean {
+		if (!year || !Number.isFinite(year)) return true;
+
+		if (SYNC_BASE_ENTITIES.has(meta.name)) {
+			return includeBase;
+		}
+
+		if (meta.columns.some((c) => c.propertyName === 'year')) {
+			qb.andWhere('e.year = :syncYear', { syncYear: year });
+			return true;
+		}
+
+		const yearPathMap: Record<string, string[]> = {
+			LessonItem: ['lesson'],
+			LessonPlan: ['lesson'],
+			Material: ['lesson'],
+			Activity: ['lesson'],
+			ActivityEvidence: ['activity', 'lesson'],
+			Quiz: ['lesson'],
+			QuizScan: ['quiz', 'lesson'],
+			Question: ['quiz', 'lesson'],
+			Option: ['question', 'quiz', 'lesson'],
+			Answer: ['question', 'quiz', 'lesson'],
+			Criterion: ['activity', 'lesson'],
+			StudentCriterionScore: ['activity', 'lesson'],
+			StudentCriterionPermission: ['criterion', 'activity', 'lesson'],
+			ReinforcementGradableItem: ['reinforcement'],
+			AttendanceRecord: ['session'],
+			PeriodReportSheetStudent: ['sheet'],
+			PollOption: ['poll'],
+			PollVote: ['poll'],
+			SurveyResponse: ['session'],
+			ElectionCandidate: ['election'],
+			ElectionVoterRegistry: ['election'],
+			ElectionBallot: ['election'],
+		};
+
+		const chain = yearPathMap[meta.name];
+		if (chain && chain.length > 0) {
+			let currentMeta: EntityMetadata | undefined = meta;
+			for (const relName of chain) {
+				const rel = currentMeta?.relations.find((r) => r.propertyName === relName);
+				if (!rel) return false;
+				currentMeta = rel.inverseEntityMetadata;
+			}
+			let alias = 'e';
+			chain.forEach((relName, idx) => {
+				const nextAlias = `_y${idx}`;
+				qb.innerJoin(`${alias}.${relName}`, nextAlias);
+				alias = nextAlias;
+			});
+			qb.andWhere(`${alias}.year = :syncYear`, { syncYear: year });
+			return true;
+		}
+
+		const yearStart = new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0));
+		const yearEnd = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
+
+		if (meta.name === 'ObservationDescargo') {
+			qb.innerJoin('e.observation', '_obsYear').andWhere(
+				'_obsYear.createdAt BETWEEN :yearStart AND :yearEnd',
+				{ yearStart, yearEnd },
+			);
+			return true;
+		}
+
+		if (meta.columns.some((c) => c.propertyName === 'createdAt')) {
+			qb.andWhere('e.createdAt BETWEEN :yearStart AND :yearEnd', {
+				yearStart,
+				yearEnd,
+			});
+			return true;
+		}
+
+		return true;
+	}
+
 	/**
 	 * Cuenta cuántos registros locales pendientes de subir existen posteriores a `sinceIso`.
 	 */
@@ -784,9 +866,11 @@ export class SyncService implements OnModuleInit {
 		limit = 500,
 		instituteId?: number,
 		cursor?: string,
+		year?: number,
+		includeBase = true,
 	) {
 		const sinceDate = sinceIso ? new Date(sinceIso) : new Date(0);
-		const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 2000);
+		const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 3000);
 		const items: SyncItemPayload[] = [];
 		let hasMore = false;
 		let nextCursor: string | null = null;
@@ -877,6 +961,9 @@ export class SyncService implements OnModuleInit {
 
 			const allowed = this.applyInstituteFilter(qb, meta, instituteId);
 			if (!allowed) continue;
+
+			const allowedByYear = this.applyYearFilter(qb, meta, year, includeBase);
+			if (!allowedByYear) continue;
 
 			let rows: any[] = [];
 			try {
@@ -1503,6 +1590,8 @@ export class SyncService implements OnModuleInit {
 		targetType: 'lan' | 'cloud';
 		direction?: 'both' | 'upload' | 'download';
 		includeFiles?: boolean;
+		year?: number;
+		includeBase?: boolean;
 		authHeader?: string;
 		remoteAuthToken?: string;
 		instituteId?: number;
@@ -1541,6 +1630,8 @@ export class SyncService implements OnModuleInit {
 		targetType: 'lan' | 'cloud';
 		direction?: 'both' | 'upload' | 'download';
 		includeFiles?: boolean;
+		year?: number;
+		includeBase?: boolean;
 		authHeader?: string;
 		remoteAuthToken?: string;
 		instituteId?: number;
@@ -1609,14 +1700,26 @@ export class SyncService implements OnModuleInit {
 					if (syncApiKey) pullHeaders['X-Sync-Key'] = syncApiKey;
 					if (effectiveAuthHeader) pullHeaders['Authorization'] = effectiveAuthHeader;
 
-					const since = state.lastPullAt
-						? state.lastPullAt.toISOString()
-						: new Date(0).toISOString();
+					const requestedYear =
+						params.year && Number.isFinite(Number(params.year)) ? Number(params.year) : undefined;
+					const isFirstSync = !state.lastPullAt;
+					const isHistoricalYearSync = Boolean(requestedYear);
+					const effectiveYear = requestedYear ?? (isFirstSync ? new Date().getFullYear() : undefined);
+					const includeBase = params.includeBase ?? (isHistoricalYearSync ? false : true);
+
+					const since = isHistoricalYearSync
+						? new Date(0).toISOString()
+						: state.lastPullAt
+							? state.lastPullAt.toISOString()
+							: new Date(0).toISOString();
 
 					const fetchPage = async (limit: number, pageCursor?: string) => {
 						const cursorParam = pageCursor ? `&cursor=${encodeURIComponent(pageCursor)}` : '';
+						const yearParam = effectiveYear
+							? `&year=${encodeURIComponent(String(effectiveYear))}&includeBase=${includeBase ? 'true' : 'false'}`
+							: '';
 						const resp = await fetch(
-							`${baseUrl}/api/sync/pull?since=${encodeURIComponent(since)}&limit=${limit}${cursorParam}`,
+							`${baseUrl}/api/sync/pull?since=${encodeURIComponent(since)}&limit=${limit}${cursorParam}${yearParam}`,
 							{ headers: pullHeaders },
 						);
 						if (!resp.ok) {
@@ -1625,8 +1728,9 @@ export class SyncService implements OnModuleInit {
 						return resp.json();
 					};
 
-					let batchSize = 600;
-					const maxBatchSize = 1500;
+					const useLargeInitialBatches = isFirstSync || isHistoricalYearSync;
+					let batchSize = useLargeInitialBatches ? 1500 : 600;
+					const maxBatchSize = useLargeInitialBatches ? 3000 : 1500;
 					let batchCount = 0;
 					let totalMoved = 0;
 					let nextPagePromise: Promise<any> | null = fetchPage(batchSize, undefined);
@@ -1666,7 +1770,7 @@ export class SyncService implements OnModuleInit {
 							);
 						}
 
-						if (!hasMore && data?.serverTime) {
+						if (!hasMore && data?.serverTime && !isHistoricalYearSync) {
 							state.lastPullAt = new Date(data.serverTime);
 							await this.stateRepo.save(state);
 						}
@@ -1810,5 +1914,75 @@ export class SyncService implements OnModuleInit {
 		} finally {
 			this.clientJob.isSyncing = false;
 		}
+	}
+
+	public async getAvailableYears(instituteId?: number): Promise<{ years: number[] }> {
+		const yearSet = new Set<number>([new Date().getFullYear()]);
+		const candidates = ['Lesson', 'Group', 'AttendanceSession', 'PeriodReportSheet'];
+
+		for (const entityName of candidates) {
+			const meta = this.getEntityMetadataByName(entityName);
+			if (!meta || !meta.columns.some((c) => c.propertyName === 'year')) continue;
+			try {
+				const qb = this.dataSource
+					.getRepository(meta.target)
+					.createQueryBuilder('e')
+					.select('DISTINCT e.year', 'year')
+					.where('e.year IS NOT NULL');
+				const allowed = this.applyInstituteFilter(qb, meta, instituteId);
+				if (!allowed) continue;
+				const rows = await qb.getRawMany();
+				for (const row of rows) {
+					const y = Number(row?.year);
+					if (Number.isFinite(y) && y >= 2000 && y <= 2100) {
+						yearSet.add(y);
+					}
+				}
+			} catch (_) {}
+		}
+
+		return {
+			years: Array.from(yearSet).sort((a, b) => b - a),
+		};
+	}
+
+	public async fetchRemoteAvailableYears(params: {
+		targetUrl: string;
+		targetType: 'lan' | 'cloud';
+		authHeader?: string;
+		remoteAuthToken?: string;
+		instituteId?: number;
+	}): Promise<{ years: number[] }> {
+		const baseUrl = String(params.targetUrl || '').replace(/\/+$/, '');
+		if (!baseUrl) {
+			return this.getAvailableYears(params.instituteId);
+		}
+		const syncApiKey = (process.env.SYNC_API_KEY || '').trim();
+		const effectiveAuthHeader = params.remoteAuthToken
+			? params.remoteAuthToken.startsWith('Bearer ')
+				? params.remoteAuthToken
+				: `Bearer ${params.remoteAuthToken}`
+			: params.authHeader;
+		const headers: Record<string, string> = {
+			'Content-Type': 'application/json',
+			'X-Institute-Id': String(params.instituteId || 1),
+		};
+		if (syncApiKey) headers['X-Sync-Key'] = syncApiKey;
+		if (effectiveAuthHeader) headers['Authorization'] = effectiveAuthHeader;
+
+		try {
+			const resp = await fetch(`${baseUrl}/api/sync/years`, {
+				headers,
+				signal: AbortSignal.timeout(4500),
+			});
+			if (resp.ok) {
+				const data: any = await resp.json();
+				if (Array.isArray(data?.years) && data.years.length > 0) {
+					return { years: data.years };
+				}
+			}
+		} catch (_) {}
+
+		return this.getAvailableYears(params.instituteId);
 	}
 }
