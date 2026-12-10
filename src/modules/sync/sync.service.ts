@@ -132,18 +132,78 @@ export class SyncService {
 		let skipped = 0;
 		let conflicts = 0;
 
+		const entityCache = new Map<string, any>();
+
 		await runInsideSyncApply(async () => {
-			for (const item of sorted) {
+			await this.prefetchBatchEntities(this.dataSource.manager, sorted, entityCache);
+
+			let idx = 0;
+			while (idx < sorted.length) {
+				const entityName = sorted[idx].entityName;
+				const groupItems: SyncItemPayload[] = [];
+				while (idx < sorted.length && sorted[idx].entityName === entityName) {
+					groupItems.push(sorted[idx]);
+					idx++;
+				}
+
+				const meta = this.getEntityMetadataByName(entityName);
+				if (!meta) {
+					skipped += groupItems.length;
+					continue;
+				}
+				const repo = this.dataSource.manager.getRepository(meta.target);
+				const pendingSaveMap = new Map<string, { entity: any; syncUuid: string }>();
+
+				for (const item of groupItems) {
+					try {
+						const prep = await this.prepareSingleItem(
+							this.dataSource.manager,
+							meta,
+							item,
+							instituteId,
+							entityCache,
+						);
+						if (prep === 'conflict') {
+							conflicts++;
+						} else if (prep === 'skipped') {
+							skipped++;
+						} else {
+							pendingSaveMap.set(prep.syncUuid, prep);
+						}
+					} catch (err: any) {
+						this.logger.warn(
+							`[SyncService] Omitiendo item ${item?.entityName} (${item?.syncUuid}): ${err?.message || err}`,
+						);
+						skipped++;
+					}
+				}
+
+				const toSave = Array.from(pendingSaveMap.values());
+				if (toSave.length === 0) continue;
+
 				try {
-					const res = await this.applySingleItem(this.dataSource.manager, item, instituteId);
-					if (res === 'applied') applied++;
-					else if (res === 'conflict') conflicts++;
-					else skipped++;
-				} catch (err: any) {
-					this.logger.warn(
-						`[SyncService] Omitiendo item ${item?.entityName} (${item?.syncUuid}): ${err?.message || err}`,
+					const saved = await repo.save(
+						toSave.map((x) => x.entity),
+						{ chunk: 100 },
 					);
-					skipped++;
+					for (let k = 0; k < toSave.length; k++) {
+						const savedRow = saved[k] || toSave[k].entity;
+						entityCache.set(`${entityName}:${toSave[k].syncUuid}`, savedRow);
+					}
+					applied += toSave.length;
+				} catch (_bulkErr) {
+					for (const entry of toSave) {
+						try {
+							const savedRow = await repo.save(entry.entity);
+							entityCache.set(`${entityName}:${entry.syncUuid}`, savedRow);
+							applied++;
+						} catch (err: any) {
+							this.logger.warn(
+								`[SyncService] Error aplicando ${entityName} (${entry.syncUuid}): ${err?.message || err}`,
+							);
+							skipped++;
+						}
+					}
 				}
 			}
 		}, dto.deviceId);
@@ -160,14 +220,65 @@ export class SyncService {
 		return this.dataSource.entityMetadatas.find((m) => m.name === entityName);
 	}
 
-	private async applySingleItem(
+	private async prefetchBatchEntities(
 		manager: EntityManager,
+		items: SyncItemPayload[],
+		cache: Map<string, any>,
+	): Promise<void> {
+		const uuidsByEntity = new Map<string, Set<string>>();
+		const addUuid = (entityName: string, syncUuid?: string) => {
+			if (!entityName || !syncUuid) return;
+			let set = uuidsByEntity.get(entityName);
+			if (!set) {
+				set = new Set<string>();
+				uuidsByEntity.set(entityName, set);
+			}
+			set.add(syncUuid);
+		};
+
+		for (const item of items) {
+			const syncUuid = item.syncUuid || item.data?.syncUuid;
+			addUuid(item.entityName, syncUuid);
+			if (item.fkRefs) {
+				for (const ref of Object.values(item.fkRefs)) {
+					if (ref?.targetEntity && ref?.syncUuid) {
+						addUuid(ref.targetEntity, ref.syncUuid);
+					}
+				}
+			}
+		}
+
+		for (const [entityName, uuidSet] of uuidsByEntity.entries()) {
+			const meta = this.getEntityMetadataByName(entityName);
+			if (!meta) continue;
+			if (!meta.columns.some((c) => c.propertyName === 'syncUuid')) continue;
+
+			const allUuids = Array.from(uuidSet);
+			const repo = manager.getRepository(meta.target);
+			for (let i = 0; i < allUuids.length; i += 400) {
+				const chunk = allUuids.slice(i, i + 400);
+				const rows = await repo
+					.createQueryBuilder('e')
+					.withDeleted()
+					.where('e.syncUuid IN (:...uuids)', { uuids: chunk })
+					.getMany()
+					.catch(() => []);
+				for (const row of rows as any[]) {
+					if (row?.syncUuid) {
+						cache.set(`${entityName}:${row.syncUuid}`, row);
+					}
+				}
+			}
+		}
+	}
+
+	private async prepareSingleItem(
+		manager: EntityManager,
+		meta: EntityMetadata,
 		item: SyncItemPayload,
 		instituteId?: number,
-	): Promise<'applied' | 'skipped' | 'conflict'> {
-		const meta = this.getEntityMetadataByName(item.entityName);
-		if (!meta) return 'skipped';
-
+		cache?: Map<string, any>,
+	): Promise<'skipped' | 'conflict' | { entity: any; syncUuid: string }> {
 		const repo = manager.getRepository(meta.target);
 		const data = item.data || {};
 		const syncUuid = item.syncUuid || data.syncUuid;
@@ -176,11 +287,14 @@ export class SyncService {
 		// Aislamiento estricto por instituteId: impedir que un nodo escriba datos de otra institución
 		if (instituteId) {
 			if (meta.name === 'Institute') {
-				const targetInst = await repo
-					.createQueryBuilder('i')
-					.withDeleted()
-					.where('i.syncUuid = :syncUuid', { syncUuid })
-					.getOne();
+				const cachedInst = cache?.get(`Institute:${syncUuid}`);
+				const targetInst =
+					cachedInst ||
+					(await repo
+						.createQueryBuilder('i')
+						.withDeleted()
+						.where('i.syncUuid = :syncUuid', { syncUuid })
+						.getOne());
 				if (targetInst && Number((targetInst as any).id) !== Number(instituteId)) {
 					return 'skipped';
 				}
@@ -190,11 +304,14 @@ export class SyncService {
 			}
 		}
 
-		let existing = await repo
-			.createQueryBuilder('e')
-			.withDeleted()
-			.where('e.syncUuid = :syncUuid', { syncUuid })
-			.getOne();
+		let existing = cache?.get(`${meta.name}:${syncUuid}`) || null;
+		if (!existing && !cache) {
+			existing = await repo
+				.createQueryBuilder('e')
+				.withDeleted()
+				.where('e.syncUuid = :syncUuid', { syncUuid })
+				.getOne();
+		}
 
 		// Si es la propia institución, emparejar por instituteId aunque difiera el syncUuid inicial
 		if (!existing && meta.name === 'Institute' && instituteId) {
@@ -397,11 +514,18 @@ export class SyncService {
 
 		entityInstance.syncUuid = syncUuid;
 
-		// Resolver relaciones FK usando syncUuid
+		// Resolver relaciones FK usando syncUuid (cache primero)
 		if (item.fkRefs) {
 			for (const [relProp, ref] of Object.entries(item.fkRefs)) {
 				if (!ref?.targetEntity || !ref?.syncUuid) continue;
-				const targetEntity = await this.findBySyncUuid(manager, ref.targetEntity, ref.syncUuid);
+				const cacheKey = `${ref.targetEntity}:${ref.syncUuid}`;
+				let targetEntity = cache?.get(cacheKey);
+				if (targetEntity === undefined) {
+					targetEntity = await this.findBySyncUuid(manager, ref.targetEntity, ref.syncUuid);
+					if (targetEntity && cache) {
+						cache.set(cacheKey, targetEntity);
+					}
+				}
 				if (targetEntity) {
 					if (
 						instituteId &&
@@ -423,15 +547,7 @@ export class SyncService {
 			entityInstance.deletedAt = new Date();
 		}
 
-		try {
-			await repo.save(entityInstance);
-			return 'applied';
-		} catch (err: any) {
-			this.logger.warn(
-				`[SyncService] Error aplicando ${item.entityName} (${syncUuid}): ${err?.message || err}`,
-			);
-			return 'skipped';
-		}
+		return { entity: entityInstance, syncUuid };
 	}
 
 	private async findBySyncUuid(
@@ -857,6 +973,8 @@ export class SyncService {
 		targetType: 'lan' | 'cloud';
 		authHeader?: string;
 		instituteId?: number;
+		cursor?: string;
+		since?: string;
 	}) {
 		const baseUrl = String(params.targetUrl || '').replace(/\/+$/, '');
 		if (!baseUrl) {
@@ -886,101 +1004,95 @@ export class SyncService {
 		}
 
 		if (params.step === 'push') {
-			const since = state.lastPushAt ? state.lastPushAt.toISOString() : new Date(0).toISOString();
-			let cursor: string | null = null;
-			let totalPushed = 0;
+			const since =
+				params.since ||
+				(state.lastPushAt ? state.lastPushAt.toISOString() : new Date(0).toISOString());
+			const batch = await this.pullChanges(since, 1000, params.instituteId, params.cursor || undefined);
+			const items = batch.items || [];
 			let lastRemoteResult: any = null;
-			let hasMore = true;
-			let guard = 0;
-			let finalServerTime: string | null = null;
-
-			while (hasMore && guard < 100) {
-				guard++;
-				const batch = await this.pullChanges(since, 500, params.instituteId, cursor || undefined);
-				const items = batch.items || [];
-				if (items.length > 0) {
-					const resp = await fetch(`${baseUrl}/api/sync/push`, {
-						method: 'POST',
-						headers,
-						body: JSON.stringify({
-							deviceId: getLocalDeviceId(),
-							items,
-						}),
-					});
-					if (!resp.ok) {
-						throw new BadRequestException(`Error en push remoto (${resp.status})`);
-					}
-					lastRemoteResult = await resp.json();
-					totalPushed += items.length;
+			if (items.length > 0) {
+				const resp = await fetch(`${baseUrl}/api/sync/push`, {
+					method: 'POST',
+					headers,
+					body: JSON.stringify({
+						deviceId: getLocalDeviceId(),
+						items,
+					}),
+				});
+				if (!resp.ok) {
+					throw new BadRequestException(`Error en push remoto (${resp.status})`);
 				}
-				hasMore = Boolean(batch.hasMore);
-				cursor = batch.nextCursor || null;
-				if (batch.serverTime) {
-					finalServerTime = batch.serverTime;
-				}
-				if (!hasMore || !cursor) break;
+				lastRemoteResult = await resp.json();
 			}
 
-			const now = finalServerTime ? new Date(finalServerTime) : new Date();
-			state.lastPushAt = now;
-			await this.stateRepo.save(state);
+			const hasMore = Boolean(batch.hasMore && batch.nextCursor);
+			if (!hasMore) {
+				const now = batch.serverTime ? new Date(batch.serverTime) : new Date();
+				state.lastPushAt = now;
+				await this.stateRepo.save(state);
 
-			// Marcar outbox local como sincronizado para el indicador de UI
-			await this.outboxRepo
-				.createQueryBuilder()
-				.update(SyncOutbox)
-				.set({ syncedAt: now })
-				.where('syncedAt IS NULL')
-				.execute()
-				.catch(() => null);
+				// Marcar outbox local como sincronizado para el indicador de UI
+				await this.outboxRepo
+					.createQueryBuilder()
+					.update(SyncOutbox)
+					.set({ syncedAt: now })
+					.where('syncedAt IS NULL')
+					.execute()
+					.catch(() => null);
+			}
 
 			const remaining = await this.outboxRepo.count({ where: { syncedAt: IsNull() } });
-			return { step: 'push', pushed: totalPushed, remaining, remote: lastRemoteResult };
+			return {
+				step: 'push',
+				pushed: items.length,
+				hasMore,
+				nextCursor: batch.nextCursor || null,
+				since,
+				serverTime: batch.serverTime || null,
+				remaining,
+				remote: lastRemoteResult,
+			};
 		}
 
 		if (params.step === 'pull') {
-			const since = state.lastPullAt ? state.lastPullAt.toISOString() : new Date(0).toISOString();
-			let cursor: string | null = null;
-			let totalPulled = 0;
-			let hasMore = true;
-			let guard = 0;
-			let finalServerTime: string | null = null;
-
-			while (hasMore && guard < 100) {
-				guard++;
-				const cursorParam = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
-				const resp = await fetch(
-					`${baseUrl}/api/sync/pull?since=${encodeURIComponent(since)}&limit=500${cursorParam}`,
-					{ headers },
+			const since =
+				params.since ||
+				(state.lastPullAt ? state.lastPullAt.toISOString() : new Date(0).toISOString());
+			const cursorParam = params.cursor ? `&cursor=${encodeURIComponent(params.cursor)}` : '';
+			const resp = await fetch(
+				`${baseUrl}/api/sync/pull?since=${encodeURIComponent(since)}&limit=200${cursorParam}`,
+				{ headers },
+			);
+			if (!resp.ok) {
+				throw new BadRequestException(`Error en pull remoto (${resp.status})`);
+			}
+			const data = await resp.json();
+			const items: SyncItemPayload[] = data.items || [];
+			if (items.length > 0) {
+				await this.applyRemoteBatch(
+					{
+						deviceId: 'remote',
+						items,
+					},
+					params.instituteId,
 				);
-				if (!resp.ok) {
-					throw new BadRequestException(`Error en pull remoto (${resp.status})`);
-				}
-				const data = await resp.json();
-				const items: SyncItemPayload[] = data.items || [];
-				if (items.length > 0) {
-					await this.applyRemoteBatch(
-						{
-							deviceId: 'remote',
-							items,
-						},
-						params.instituteId,
-					);
-					totalPulled += items.length;
-				}
-				hasMore = Boolean(data.hasMore);
-				cursor = data.nextCursor || null;
-				if (data.serverTime) {
-					finalServerTime = data.serverTime;
-				}
-				if (!hasMore || !cursor) break;
 			}
 
-			if (finalServerTime) {
-				state.lastPullAt = new Date(finalServerTime);
+			const hasMore = Boolean(data.hasMore && data.nextCursor);
+			if (!hasMore && data.serverTime) {
+				state.lastPullAt = new Date(data.serverTime);
 				await this.stateRepo.save(state);
 			}
-			return { step: 'pull', pulled: totalPulled, lastPullAt: state.lastPullAt };
+
+			return {
+				step: 'pull',
+				pulled: items.length,
+				hasMore,
+				nextCursor: data.nextCursor || null,
+				since,
+				serverTime: data.serverTime || null,
+				lastPullAt: state.lastPullAt,
+			};
 		}
 
 		if (params.step === 'upload_files') {

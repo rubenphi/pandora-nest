@@ -119,6 +119,8 @@ export class SyncController {
 			step: 'push' | 'pull' | 'upload_files' | 'download_files';
 			targetUrl: string;
 			targetType: 'lan' | 'cloud';
+			cursor?: string;
+			since?: string;
 		},
 		@User() user: any,
 		@Req() req: Request,
@@ -131,6 +133,8 @@ export class SyncController {
 			targetType: body.targetType || 'lan',
 			authHeader,
 			instituteId,
+			cursor: body.cursor,
+			since: body.since,
 		});
 	}
 
