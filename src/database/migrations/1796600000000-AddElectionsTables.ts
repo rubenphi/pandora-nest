@@ -4,6 +4,8 @@ export class AddElectionsTables1796600000000 implements MigrationInterface {
 	name = 'AddElectionsTables1796600000000';
 
 	public async up(queryRunner: QueryRunner): Promise<void> {
+		const isPostgres = queryRunner.connection.options.type === 'postgres';
+		const dateType = isPostgres ? 'timestamp' : 'datetime';
 		await queryRunner.createTable(
 			new Table({
 				name: 'governance_role_catalog',
@@ -28,8 +30,8 @@ export class AddElectionsTables1796600000000 implements MigrationInterface {
 					{ name: 'requiresGradeCode', type: 'varchar', isNullable: true },
 					{ name: 'requiresCouncilMember', type: 'boolean', default: false },
 					{ name: 'active', type: 'boolean', default: true },
-					{ name: 'createdAt', type: 'datetime', default: 'CURRENT_TIMESTAMP' },
-					{ name: 'updatedAt', type: 'datetime', default: 'CURRENT_TIMESTAMP' },
+					{ name: 'createdAt', type: dateType, default: 'CURRENT_TIMESTAMP' },
+					{ name: 'updatedAt', type: dateType, default: 'CURRENT_TIMESTAMP' },
 				],
 			}),
 			true,
@@ -66,11 +68,11 @@ export class AddElectionsTables1796600000000 implements MigrationInterface {
 						type: 'varchar',
 						default: "'NONE'",
 					},
-					{ name: 'opensAt', type: 'datetime', isNullable: true },
-					{ name: 'closesAt', type: 'datetime', isNullable: true },
-					{ name: 'closedAt', type: 'datetime', isNullable: true },
-					{ name: 'createdAt', type: 'datetime', default: 'CURRENT_TIMESTAMP' },
-					{ name: 'updatedAt', type: 'datetime', default: 'CURRENT_TIMESTAMP' },
+					{ name: 'opensAt', type: dateType, isNullable: true },
+					{ name: 'closesAt', type: dateType, isNullable: true },
+					{ name: 'closedAt', type: dateType, isNullable: true },
+					{ name: 'createdAt', type: dateType, default: 'CURRENT_TIMESTAMP' },
+					{ name: 'updatedAt', type: dateType, default: 'CURRENT_TIMESTAMP' },
 				],
 			}),
 			true,
@@ -96,7 +98,7 @@ export class AddElectionsTables1796600000000 implements MigrationInterface {
 					{ name: 'photoUrl', type: 'varchar', isNullable: true },
 					{ name: 'isBlankVote', type: 'boolean', default: false },
 					{ name: 'active', type: 'boolean', default: true },
-					{ name: 'createdAt', type: 'datetime', default: 'CURRENT_TIMESTAMP' },
+					{ name: 'createdAt', type: dateType, default: 'CURRENT_TIMESTAMP' },
 				],
 			}),
 			true,
@@ -117,7 +119,7 @@ export class AddElectionsTables1796600000000 implements MigrationInterface {
 					{ name: 'userId', type: 'integer' },
 					{ name: 'channel', type: 'varchar', default: "'VIRTUAL'" },
 					{ name: 'receiptCode', type: 'varchar' },
-					{ name: 'votedAt', type: 'datetime', default: 'CURRENT_TIMESTAMP' },
+					{ name: 'votedAt', type: dateType, default: 'CURRENT_TIMESTAMP' },
 				],
 				uniques: [
 					{
@@ -146,7 +148,7 @@ export class AddElectionsTables1796600000000 implements MigrationInterface {
 					{ name: 'isNullVote', type: 'boolean', default: false },
 					{ name: 'channel', type: 'varchar', default: "'VIRTUAL'" },
 					{ name: 'batchReference', type: 'varchar', isNullable: true },
-					{ name: 'castAt', type: 'datetime', default: 'CURRENT_TIMESTAMP' },
+					{ name: 'castAt', type: dateType, default: 'CURRENT_TIMESTAMP' },
 				],
 			}),
 			true,
@@ -174,8 +176,8 @@ export class AddElectionsTables1796600000000 implements MigrationInterface {
 					{ name: 'sourceElectionId', type: 'integer', isNullable: true },
 					{ name: 'assignedById', type: 'integer', isNullable: true },
 					{ name: 'active', type: 'boolean', default: true },
-					{ name: 'assignedAt', type: 'datetime', default: 'CURRENT_TIMESTAMP' },
-					{ name: 'revokedAt', type: 'datetime', isNullable: true },
+					{ name: 'assignedAt', type: dateType, default: 'CURRENT_TIMESTAMP' },
+					{ name: 'revokedAt', type: dateType, isNullable: true },
 				],
 			}),
 			true,
