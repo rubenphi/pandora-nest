@@ -652,6 +652,39 @@ export class SyncService {
 	}
 
 	/**
+	 * Cuenta cuántos registros locales pendientes de subir existen posteriores a `sinceIso`.
+	 */
+	public async countPendingChanges(sinceIso?: string, instituteId?: number): Promise<number> {
+		const sinceDate = sinceIso ? new Date(sinceIso) : new Date(0);
+		let total = 0;
+
+		for (const entityName of SYNC_ENTITY_ORDER) {
+			const meta = this.getEntityMetadataByName(entityName);
+			if (!meta) continue;
+			const hasUpdatedAt = meta.columns.some((c) => c.propertyName === 'updatedAt');
+			const hasSyncUuid = meta.columns.some((c) => c.propertyName === 'syncUuid');
+			if (!hasUpdatedAt || !hasSyncUuid) continue;
+
+			const qb = this.dataSource
+				.getRepository(meta.target)
+				.createQueryBuilder('e')
+				.withDeleted()
+				.where('e.updatedAt > :since', { since: sinceDate });
+
+			const allowed = this.applyInstituteFilter(qb, meta, instituteId);
+			if (!allowed) continue;
+
+			try {
+				total += await qb.getCount();
+			} catch (_) {
+				// Omitir tablas/columnas inexistentes igual que en pullChanges
+			}
+		}
+
+		return total;
+	}
+
+	/**
 	 * Devuelve cambios posteriores a `sinceIso` ordenados por dependencias, paginados por cursor
 	 * determinista (`entityIndex` + `offset`) y aislados por institución.
 	 */
@@ -975,6 +1008,7 @@ export class SyncService {
 		instituteId?: number;
 		cursor?: string;
 		since?: string;
+		batchSize?: number;
 	}) {
 		const baseUrl = String(params.targetUrl || '').replace(/\/+$/, '');
 		if (!baseUrl) {
@@ -1003,11 +1037,16 @@ export class SyncService {
 			headers['Authorization'] = params.authHeader;
 		}
 
+		const safeLimit = Math.min(Math.max(Number(params.batchSize) || 250, 50), 1000);
+
 		if (params.step === 'push') {
 			const since =
 				params.since ||
 				(state.lastPushAt ? state.lastPushAt.toISOString() : new Date(0).toISOString());
-			const batch = await this.pullChanges(since, 1000, params.instituteId, params.cursor || undefined);
+			const totalToPush = !params.cursor
+				? await this.countPendingChanges(since, params.instituteId)
+				: undefined;
+			const batch = await this.pullChanges(since, safeLimit, params.instituteId, params.cursor || undefined);
 			const items = batch.items || [];
 			let lastRemoteResult: any = null;
 			if (items.length > 0) {
@@ -1045,6 +1084,7 @@ export class SyncService {
 			return {
 				step: 'push',
 				pushed: items.length,
+				...(totalToPush !== undefined ? { totalToPush } : {}),
 				hasMore,
 				nextCursor: batch.nextCursor || null,
 				since,
@@ -1060,7 +1100,7 @@ export class SyncService {
 				(state.lastPullAt ? state.lastPullAt.toISOString() : new Date(0).toISOString());
 			const cursorParam = params.cursor ? `&cursor=${encodeURIComponent(params.cursor)}` : '';
 			const resp = await fetch(
-				`${baseUrl}/api/sync/pull?since=${encodeURIComponent(since)}&limit=200${cursorParam}`,
+				`${baseUrl}/api/sync/pull?since=${encodeURIComponent(since)}&limit=${safeLimit}${cursorParam}`,
 				{ headers },
 			);
 			if (!resp.ok) {
