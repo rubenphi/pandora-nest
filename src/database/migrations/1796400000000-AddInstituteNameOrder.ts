@@ -9,7 +9,8 @@ export class AddInstituteNameOrder1796400000000 implements MigrationInterface {
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     const tabla = await queryRunner.getTable('institute');
-    if (tabla?.columns.some((columna) => columna.name === 'nameOrder')) return;
+    if (!tabla) return;
+    if (tabla.columns.some((columna) => columna.name === 'nameOrder')) return;
 
     await queryRunner.query(
       `ALTER TABLE "institute" ADD COLUMN "nameOrder" varchar NOT NULL DEFAULT 'lastName-first'`,

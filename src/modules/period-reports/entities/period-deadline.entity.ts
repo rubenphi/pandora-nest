@@ -30,7 +30,7 @@ export class PeriodDeadline {
 	@Column({ type: 'int' })
 	year: number;
 
-	@Column({ type: 'datetime' })
+	@Column()
 	deadlineAt: Date;
 
 	@ManyToOne(() => User, { nullable: true })

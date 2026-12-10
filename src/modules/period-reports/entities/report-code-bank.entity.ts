@@ -1,4 +1,4 @@
-﻿import {
+import {
 	Entity,
 	PrimaryGeneratedColumn,
 	Column,
@@ -55,10 +55,10 @@ export class ReportCodeBank {
 	@JoinColumn({ name: 'closedById' })
 	closedBy: User | null;
 
-	@Column({ type: 'datetime', nullable: true })
+	@Column({ nullable: true })
 	closedAt: Date | null;
 
-	@Column({ type: 'datetime', nullable: true })
+	@Column({ nullable: true })
 	editableUntil: Date | null;
 
 	@CreateDateColumn()

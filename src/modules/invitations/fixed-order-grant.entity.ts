@@ -22,7 +22,7 @@ export class FixedOrderGrant {
 	@Column({ type: 'varchar', nullable: false })
 	quizId: string;
 
-	@Column({ type: 'datetime', nullable: false })
+	@Column({ nullable: false })
 	expiresAt: Date;
 
 	@CreateDateColumn()

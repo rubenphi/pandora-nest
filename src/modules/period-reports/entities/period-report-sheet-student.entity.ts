@@ -50,7 +50,7 @@ export class PeriodReportSheetStudent {
 	@JoinColumn({ name: 'coordinatorEditedById' })
 	coordinatorEditedBy: User | null;
 
-	@Column({ type: 'datetime', nullable: true })
+	@Column({ nullable: true })
 	coordinatorEditedAt: Date | null;
 
 	@CreateDateColumn()

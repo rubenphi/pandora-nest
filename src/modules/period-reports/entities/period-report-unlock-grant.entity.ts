@@ -34,7 +34,7 @@ export class PeriodReportUnlockGrant {
 	@Column({ type: 'varchar' })
 	targetId: string;
 
-	@Column({ type: 'datetime' })
+	@Column()
 	expiresAt: Date;
 
 	@Column({ type: 'boolean', default: true })

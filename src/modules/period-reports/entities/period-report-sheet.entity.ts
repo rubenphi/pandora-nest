@@ -51,14 +51,14 @@ export class PeriodReportSheet {
 	@Column({ type: 'varchar', default: PeriodReportSheetStatus.Submitted })
 	status: PeriodReportSheetStatus;
 
-	@Column({ type: 'datetime', nullable: true })
+	@Column({ nullable: true })
 	submittedAt: Date | null;
 
 	@ManyToOne(() => User, { nullable: true })
 	@JoinColumn({ name: 'submittedById' })
 	submittedBy: User | null;
 
-	@Column({ type: 'datetime', nullable: true })
+	@Column({ nullable: true })
 	lockedAt: Date | null;
 
 	@Column({ type: 'varchar', nullable: true })

@@ -38,7 +38,7 @@ export class Invitation {
 	@Column({ nullable: false })
 	createdById: number;
 	/** Fecha de consumo; un código solo se usa una vez. */
-	@Column({ type: 'datetime', nullable: true })
+	@Column({ nullable: true })
 	usedAt: Date | null;
 	/** Entidad destino opcional (quiz, actividad, grupo, observación...). */
 	@Column({ type: 'varchar', nullable: true })

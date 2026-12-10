@@ -24,6 +24,7 @@ COPY patches ./patches
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 
+RUN rm -rf /app/node_modules/buffer-equal-constant-time && cp -r /app/patches/buffer-equal-constant-time /app/node_modules/buffer-equal-constant-time
 RUN node -e "require('@nestjs/jwt'); require('@google-cloud/storage'); console.log('Deps OK')"
 
 EXPOSE 8080

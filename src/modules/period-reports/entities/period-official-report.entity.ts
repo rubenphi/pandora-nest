@@ -48,7 +48,7 @@ export class PeriodOfficialReport {
 	@Column({ type: 'varchar', default: PeriodOfficialReportStatus.Generated })
 	status: PeriodOfficialReportStatus;
 
-	@Column({ type: 'datetime', nullable: true })
+	@Column({ nullable: true })
 	generatedAt: Date | null;
 
 	@ManyToOne(() => User, { nullable: true })
