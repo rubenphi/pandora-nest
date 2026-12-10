@@ -802,8 +802,11 @@ export class SyncService {
 			await this.stateRepo.save(state);
 		}
 
+		const syncApiKey = process.env.SYNC_API_KEY || 'pandora-sync-key-2026';
 		const headers: Record<string, string> = {
 			'Content-Type': 'application/json',
+			'X-Sync-Key': syncApiKey,
+			'X-Institute-Id': String(params.instituteId || 1),
 		};
 		if (params.authHeader) {
 			headers['Authorization'] = params.authHeader;
@@ -943,7 +946,10 @@ export class SyncService {
 				form.append('sha256', manifest.sha256);
 				form.append('relativePath', manifest.relativePath);
 
-				const uploadHeaders: Record<string, string> = {};
+				const uploadHeaders: Record<string, string> = {
+					'X-Sync-Key': syncApiKey,
+					'X-Institute-Id': String(params.instituteId || 1),
+				};
 				if (params.authHeader) {
 					uploadHeaders['Authorization'] = params.authHeader;
 				}
@@ -984,7 +990,11 @@ export class SyncService {
 				if (existsSync(localPath)) continue;
 
 				const fileResp = await fetch(`${baseUrl}/files/uploads/${encodeURI(rel)}`, {
-					headers: params.authHeader ? { Authorization: params.authHeader } : {},
+					headers: {
+						'X-Sync-Key': syncApiKey,
+						'X-Institute-Id': String(params.instituteId || 1),
+						...(params.authHeader ? { Authorization: params.authHeader } : {}),
+					},
 				}).catch(() => null);
 
 				if (fileResp && fileResp.ok) {

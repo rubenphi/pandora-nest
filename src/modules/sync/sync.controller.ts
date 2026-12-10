@@ -16,6 +16,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { SyncAuthGuard } from './sync.guard';
 import { User } from '../../common/decorators';
 import { resolveUserInstituteId } from '../../common/utils/tenant.util';
 import { SyncPushDto, SyncService } from './sync.service';
@@ -31,7 +32,7 @@ export class SyncController {
 	}
 
 	@ApiBearerAuth()
-	@UseGuards(JwtAuthGuard)
+	@UseGuards(SyncAuthGuard)
 	@Get('status')
 	async getStatus(@User() user: any) {
 		const instituteId = resolveUserInstituteId(user);
@@ -39,7 +40,7 @@ export class SyncController {
 	}
 
 	@ApiBearerAuth()
-	@UseGuards(JwtAuthGuard)
+	@UseGuards(SyncAuthGuard)
 	@Post('push')
 	async push(@Body() body: SyncPushDto, @User() user: any) {
 		const instituteId = resolveUserInstituteId(user);
@@ -47,7 +48,7 @@ export class SyncController {
 	}
 
 	@ApiBearerAuth()
-	@UseGuards(JwtAuthGuard)
+	@UseGuards(SyncAuthGuard)
 	@Get('pull')
 	async pull(
 		@User() user: any,
@@ -65,7 +66,7 @@ export class SyncController {
 	}
 
 	@ApiBearerAuth()
-	@UseGuards(JwtAuthGuard)
+	@UseGuards(SyncAuthGuard)
 	@Post('files/check')
 	async checkFiles(@Body() body: { hashes: string[] }, @User() user: any) {
 		const instituteId = resolveUserInstituteId(user);
@@ -73,7 +74,7 @@ export class SyncController {
 	}
 
 	@ApiBearerAuth()
-	@UseGuards(JwtAuthGuard)
+	@UseGuards(SyncAuthGuard)
 	@Post('files/upload')
 	@UseInterceptors(
 		FileInterceptor('file', {
@@ -92,7 +93,7 @@ export class SyncController {
 	}
 
 	@ApiBearerAuth()
-	@UseGuards(JwtAuthGuard)
+	@UseGuards(SyncAuthGuard)
 	@Get('files/:sha256')
 	async downloadFile(
 		@Param('sha256') sha256: string,
