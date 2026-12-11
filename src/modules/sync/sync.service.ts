@@ -2850,49 +2850,9 @@ export class SyncService implements OnModuleInit {
 			}
 
 			const nowIso = new Date().toISOString();
-			const pushedRecords = Number(this.clientJob.results?.push?.totalMoved) || 0;
-			const pulledRecords = Number(this.clientJob.results?.pull?.totalMoved) || 0;
-			const uploadedFiles = Number(this.clientJob.results?.upload_files?.uploaded) || 0;
-			const downloadedFiles = Number(this.clientJob.results?.download_files?.downloaded) || 0;
-
-			const summaryParts: string[] = [];
-			if (includeDatabase) {
-				const dbSub: string[] = [];
-				if (direction === 'upload' || direction === 'both') {
-					dbSub.push(`${pushedRecords.toLocaleString()} subidos`);
-				}
-				if (direction === 'download' || direction === 'both') {
-					dbSub.push(`${pulledRecords.toLocaleString()} descargados`);
-				}
-				if (dbSub.length > 0) {
-					summaryParts.push(`Registros: ${dbSub.join(', ')}`);
-				}
-			}
-			if (includeFiles) {
-				const fileSub: string[] = [];
-				if (direction === 'upload' || direction === 'both') {
-					fileSub.push(`${uploadedFiles.toLocaleString()} subidos`);
-				}
-				if (direction === 'download' || direction === 'both') {
-					fileSub.push(`${downloadedFiles.toLocaleString()} descargados`);
-				}
-				if (fileSub.length > 0) {
-					summaryParts.push(`Archivos: ${fileSub.join(', ')}`);
-				}
-			}
-
-			this.clientJob.results.summary = {
-				pushedRecords,
-				pulledRecords,
-				uploadedFiles,
-				downloadedFiles,
-			};
 			this.clientJob.currentStep = 'done';
 			this.clientJob.progress = 100;
-			this.clientJob.stepMessage =
-				summaryParts.length > 0
-					? `Completado — ${summaryParts.join(' | ')}`
-					: '¡Todo quedó al día!';
+			this.clientJob.stepMessage = '¡Todo quedó al día!';
 			this.clientJob.lastSyncAt = nowIso;
 			this.clientJob.finishedAt = nowIso;
 		} catch (err: any) {
