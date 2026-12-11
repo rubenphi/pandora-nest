@@ -248,6 +248,7 @@ export class GradesService {
 		}
 
 		// Handle lesson-related filters
+		let finalWhere: any = where;
 		if (courseId || areaId || year) {
 			const quizIds: number[] = [];
 			const activityIds: number[] = [];
@@ -307,22 +308,41 @@ export class GradesService {
 					return [];
 				}
 			} else {
-				const allIds = [...quizIds, ...activityIds];
-				if (allIds.length > 0) {
-					where.gradableId = In(allIds);
-					where.gradableType = In(['quiz', 'activity']);
-				} else {
+				const whereConditions: any[] = [];
+				if (quizIds.length > 0) {
+					whereConditions.push({
+						...where,
+						gradableType: 'quiz',
+						gradableId: In(quizIds),
+					});
+				}
+				if (activityIds.length > 0) {
+					whereConditions.push({
+						...where,
+						gradableType: 'activity',
+						gradableId: In(activityIds),
+					});
+				}
+				if (whereConditions.length === 0) {
 					return [];
 				}
+				finalWhere = whereConditions;
 			}
 		}
 
 		if (gradeMin && gradeMax) {
-			where.grade = Between(gradeMin, gradeMax);
+			if (Array.isArray(finalWhere)) {
+				finalWhere = finalWhere.map((cond) => ({
+					...cond,
+					grade: Between(gradeMin, gradeMax),
+				}));
+			} else {
+				finalWhere.grade = Between(gradeMin, gradeMax);
+			}
 		}
 
 		const grades = await this.gradeRepository.find({
-			where,
+			where: finalWhere,
 			relations: ['user'],
 		});
 
@@ -607,18 +627,31 @@ export class GradesService {
 			})
 		).map((a) => a.id);
 
-		const allIds = [...quizIds, ...activityIds];
-		if (allIds.length === 0) {
+		const countWhere: any[] = [];
+		if (quizIds.length > 0) {
+			countWhere.push({
+				institute: { id: instituteId },
+				exist: true,
+				grade: Not(IsNull()),
+				gradableType: 'quiz',
+				gradableId: In(quizIds),
+			});
+		}
+		if (activityIds.length > 0) {
+			countWhere.push({
+				institute: { id: instituteId },
+				exist: true,
+				grade: Not(IsNull()),
+				gradableType: 'activity',
+				gradableId: In(activityIds),
+			});
+		}
+		if (countWhere.length === 0) {
 			return { count: 0, hasGrades: false };
 		}
 
 		const count = await this.gradeRepository.count({
-			where: {
-				institute: { id: instituteId },
-				exist: true,
-				grade: Not(IsNull()),
-				gradableId: In(allIds),
-			},
+			where: countWhere,
 		});
 
 		return { count, hasGrades: count > 0 };

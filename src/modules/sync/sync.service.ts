@@ -1257,6 +1257,16 @@ export class SyncService implements OnModuleInit {
 						addId('Course', r?.courseId);
 						addId('Period', r?.periodId);
 						addId('User', r?.studentId);
+						addId('User', r?.actorId);
+					}
+				} else if (meta.name === 'InvitationAudit') {
+					for (const r of rows as any[]) {
+						addId('User', r?.actorId);
+						addId('User', r?.ownerId);
+					}
+				} else if (meta.name === 'BrandingAudit') {
+					for (const r of rows as any[]) {
+						addId('User', r?.actorId);
 					}
 				} else if (meta.name === 'StudentCriterionPermission') {
 					for (const r of rows as any[]) {
@@ -1329,6 +1339,12 @@ export class SyncService implements OnModuleInit {
 					attachRawRef('courseId', 'Course', row?.courseId);
 					attachRawRef('periodId', 'Period', row?.periodId);
 					attachRawRef('studentId', 'User', row?.studentId);
+					attachRawRef('actorId', 'User', row?.actorId);
+				} else if (meta.name === 'InvitationAudit') {
+					attachRawRef('actorId', 'User', row?.actorId);
+					attachRawRef('ownerId', 'User', row?.ownerId);
+				} else if (meta.name === 'BrandingAudit') {
+					attachRawRef('actorId', 'User', row?.actorId);
 				} else if (meta.name === 'StudentCriterionPermission') {
 					attachRawRef('reviserId', 'User', row?.reviserId);
 					attachRawRef('revisedId', 'User', row?.revisedId);
