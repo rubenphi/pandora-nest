@@ -90,6 +90,18 @@ export class SyncAuthGuard extends JwtAuthGuard {
 				return true;
 			}
 
+			if (req?.headers?.['authorization']) {
+				try {
+					const ok = await super.canActivate(context);
+					if (ok) {
+						entry.failedAuth = 0;
+						return true;
+					}
+				} catch (_) {
+					// Si el JWT también falla, contar como intento fallido
+				}
+			}
+
 			entry.failedAuth += 1;
 			if (entry.failedAuth >= SyncAuthGuard.MAX_FAILED_KEY_ATTEMPTS) {
 				entry.blockedUntil = now + SyncAuthGuard.BLOCK_DURATION_MS;

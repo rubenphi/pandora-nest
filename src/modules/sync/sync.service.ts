@@ -18,15 +18,29 @@ import {
 	writeFileSync,
 } from 'fs';
 import { basename, dirname, join, normalize, relative } from 'path';
-import { DataSource, EntityManager, EntityMetadata, IsNull, Repository, SelectQueryBuilder } from 'typeorm';
+import {
+	DataSource,
+	EntityManager,
+	EntityMetadata,
+	IsNull,
+	Repository,
+	SelectQueryBuilder,
+} from 'typeorm';
 import { NetworkDiscoveryService } from '../../common/services/network-discovery.service';
 import { CloudStorageService } from '../../common/services/cloud-storage.service';
 import { getLocalDeviceId } from '../../common/utils/device-id.util';
-import { getInstituteUploadsDir, getUploadsDir } from '../../common/utils/paths.util';
+import {
+	getInstituteUploadsDir,
+	getUploadsDir,
+} from '../../common/utils/paths.util';
 import { SyncFileManifest } from './entities/sync-file-manifest.entity';
 import { SyncOutbox } from './entities/sync-outbox.entity';
 import { SyncState } from './entities/sync-state.entity';
-import { SYNC_BASE_ENTITIES, SYNC_ENTITY_ORDER, SYNC_SCHEMA_VERSION } from './sync.constants';
+import {
+	SYNC_BASE_ENTITIES,
+	SYNC_ENTITY_ORDER,
+	SYNC_SCHEMA_VERSION,
+} from './sync.constants';
 import { runInsideSyncApply } from './sync.context';
 
 export interface SyncFkRef {
@@ -90,8 +104,12 @@ export class SyncService implements OnModuleInit {
 
 	async onModuleInit() {
 		if (this.dataSource?.options?.type === 'sqlite') {
-			await this.dataSource.query('PRAGMA journal_mode = WAL;').catch(() => null);
-			await this.dataSource.query('PRAGMA busy_timeout = 5000;').catch(() => null);
+			await this.dataSource
+				.query('PRAGMA journal_mode = WAL;')
+				.catch(() => null);
+			await this.dataSource
+				.query('PRAGMA busy_timeout = 5000;')
+				.catch(() => null);
 		}
 	}
 
@@ -149,7 +167,12 @@ export class SyncService implements OnModuleInit {
 	public async applyRemoteBatch(dto: SyncPushDto, instituteId?: number) {
 		const items = Array.isArray(dto?.items) ? dto.items : [];
 		if (items.length === 0) {
-			return { applied: 0, skipped: 0, conflicts: 0, serverTime: new Date().toISOString() };
+			return {
+				applied: 0,
+				skipped: 0,
+				conflicts: 0,
+				serverTime: new Date().toISOString(),
+			};
 		}
 
 		const orderMap = new Map<string, number>();
@@ -168,7 +191,11 @@ export class SyncService implements OnModuleInit {
 		const entityCache = new Map<string, any>();
 
 		await runInsideSyncApply(async () => {
-			await this.prefetchBatchEntities(this.dataSource.manager, sorted, entityCache);
+			await this.prefetchBatchEntities(
+				this.dataSource.manager,
+				sorted,
+				entityCache,
+			);
 
 			let idx = 0;
 			while (idx < sorted.length) {
@@ -185,7 +212,10 @@ export class SyncService implements OnModuleInit {
 					continue;
 				}
 				const repo = this.dataSource.manager.getRepository(meta.target);
-				const pendingSaveMap = new Map<string, { entity: any; syncUuid: string; isNew: boolean }>();
+				const pendingSaveMap = new Map<
+					string,
+					{ entity: any; syncUuid: string; isNew: boolean }
+				>();
 
 				for (const item of groupItems) {
 					try {
@@ -225,7 +255,11 @@ export class SyncService implements OnModuleInit {
 					);
 					const applyBulkInsert = async (mgr: EntityManager) => {
 						const entityRepo = mgr.getRepository(meta.target);
-						for (let offset = 0; offset < newEntries.length; offset += insertChunkSize) {
+						for (
+							let offset = 0;
+							offset < newEntries.length;
+							offset += insertChunkSize
+						) {
 							const slice = newEntries.slice(offset, offset + insertChunkSize);
 							try {
 								await entityRepo
@@ -273,12 +307,17 @@ export class SyncService implements OnModuleInit {
 						const saved =
 							this.dataSource.options.type === 'sqlite'
 								? await this.dataSource.transaction(async (txManager) =>
-										txManager.getRepository(meta.target).save(entitiesToSave, { chunk: 250 }),
+										txManager
+											.getRepository(meta.target)
+											.save(entitiesToSave, { chunk: 250 }),
 									)
 								: await repo.save(entitiesToSave, { chunk: 250 });
 						for (let k = 0; k < saveEntries.length; k++) {
 							const savedRow = saved[k] || saveEntries[k].entity;
-							entityCache.set(`${entityName}:${saveEntries[k].syncUuid}`, savedRow);
+							entityCache.set(
+								`${entityName}:${saveEntries[k].syncUuid}`,
+								savedRow,
+							);
 						}
 						applied += saveEntries.length;
 					} catch (_bulkErr) {
@@ -307,7 +346,9 @@ export class SyncService implements OnModuleInit {
 		};
 	}
 
-	private getEntityMetadataByName(entityName: string): EntityMetadata | undefined {
+	private getEntityMetadataByName(
+		entityName: string,
+	): EntityMetadata | undefined {
 		return this.dataSource.entityMetadatas.find((m) => m.name === entityName);
 	}
 
@@ -369,7 +410,9 @@ export class SyncService implements OnModuleInit {
 		item: SyncItemPayload,
 		instituteId?: number,
 		cache?: Map<string, any>,
-	): Promise<'skipped' | 'conflict' | { entity: any; syncUuid: string; isNew: boolean }> {
+	): Promise<
+		'skipped' | 'conflict' | { entity: any; syncUuid: string; isNew: boolean }
+	> {
 		const repo = manager.getRepository(meta.target);
 		const data = item.data || {};
 		const syncUuid = item.syncUuid || data.syncUuid;
@@ -386,11 +429,17 @@ export class SyncService implements OnModuleInit {
 						.withDeleted()
 						.where('i.syncUuid = :syncUuid', { syncUuid })
 						.getOne());
-				if (targetInst && Number((targetInst as any).id) !== Number(instituteId)) {
+				if (
+					targetInst &&
+					Number((targetInst as any).id) !== Number(instituteId)
+				) {
 					return 'skipped';
 				}
 			}
-			if (data.instituteId && Number(data.instituteId) !== Number(instituteId)) {
+			if (
+				data.instituteId &&
+				Number(data.instituteId) !== Number(instituteId)
+			) {
 				return 'skipped';
 			}
 		}
@@ -417,16 +466,26 @@ export class SyncService implements OnModuleInit {
 		// Deduplicación de identidad en User (por code / document dentro del mismo instituto)
 		if (!existing && meta.name === 'User') {
 			if (data.code) {
-				const qb = repo.createQueryBuilder('u').withDeleted().where('u.code = :code', { code: data.code });
+				const qb = repo
+					.createQueryBuilder('u')
+					.withDeleted()
+					.where('u.code = :code', { code: data.code });
 				if (instituteId) {
-					qb.innerJoin('u.institute', 'inst').andWhere('inst.id = :instId', { instId: instituteId });
+					qb.innerJoin('u.institute', 'inst').andWhere('inst.id = :instId', {
+						instId: instituteId,
+					});
 				}
 				existing = await qb.getOne();
 			}
 			if (!existing && data.document) {
-				const qb = repo.createQueryBuilder('u').withDeleted().where('u.document = :document', { document: data.document });
+				const qb = repo
+					.createQueryBuilder('u')
+					.withDeleted()
+					.where('u.document = :document', { document: data.document });
 				if (instituteId) {
-					qb.innerJoin('u.institute', 'inst').andWhere('inst.id = :instId', { instId: instituteId });
+					qb.innerJoin('u.institute', 'inst').andWhere('inst.id = :instId', {
+						instId: instituteId,
+					});
 				}
 				existing = await qb.getOne();
 			}
@@ -445,7 +504,9 @@ export class SyncService implements OnModuleInit {
 					uniqueColNames.add(idx.columns[0].propertyName);
 				}
 			}
-			const hasInstCol = meta.columns.some((c) => c.propertyName === 'instituteId');
+			const hasInstCol = meta.columns.some(
+				(c) => c.propertyName === 'instituteId',
+			);
 			for (const colProp of uniqueColNames) {
 				if (colProp === 'id' || colProp === 'syncUuid') continue;
 				const val = data[colProp];
@@ -464,9 +525,22 @@ export class SyncService implements OnModuleInit {
 
 		// Deduplicación por clave natural en entidades con unicidad lógica
 		if (!existing && item.fkRefs) {
-			if (meta.name === 'PeriodReportSheet' && item.fkRefs.course?.syncUuid && item.fkRefs.period?.syncUuid && data.year) {
-				const course = await this.findBySyncUuid(manager, 'Course', item.fkRefs.course.syncUuid);
-				const period = await this.findBySyncUuid(manager, 'Period', item.fkRefs.period.syncUuid);
+			if (
+				meta.name === 'PeriodReportSheet' &&
+				item.fkRefs.course?.syncUuid &&
+				item.fkRefs.period?.syncUuid &&
+				data.year
+			) {
+				const course = await this.findBySyncUuid(
+					manager,
+					'Course',
+					item.fkRefs.course.syncUuid,
+				);
+				const period = await this.findBySyncUuid(
+					manager,
+					'Period',
+					item.fkRefs.period.syncUuid,
+				);
 				if (course && period) {
 					existing = await repo
 						.createQueryBuilder('s')
@@ -479,9 +553,21 @@ export class SyncService implements OnModuleInit {
 						.getOne()
 						.catch(() => null);
 				}
-			} else if (meta.name === 'PeriodReportSheetStudent' && item.fkRefs.sheet?.syncUuid && item.fkRefs.student?.syncUuid) {
-				const sheet = await this.findBySyncUuid(manager, 'PeriodReportSheet', item.fkRefs.sheet.syncUuid);
-				const student = await this.findBySyncUuid(manager, 'User', item.fkRefs.student.syncUuid);
+			} else if (
+				meta.name === 'PeriodReportSheetStudent' &&
+				item.fkRefs.sheet?.syncUuid &&
+				item.fkRefs.student?.syncUuid
+			) {
+				const sheet = await this.findBySyncUuid(
+					manager,
+					'PeriodReportSheet',
+					item.fkRefs.sheet.syncUuid,
+				);
+				const student = await this.findBySyncUuid(
+					manager,
+					'User',
+					item.fkRefs.student.syncUuid,
+				);
 				if (sheet && student) {
 					existing = await repo
 						.createQueryBuilder('ss')
@@ -493,9 +579,21 @@ export class SyncService implements OnModuleInit {
 						.getOne()
 						.catch(() => null);
 				}
-			} else if (meta.name === 'AttendanceRecord' && item.fkRefs.session?.syncUuid && item.fkRefs.student?.syncUuid) {
-				const session = await this.findBySyncUuid(manager, 'AttendanceSession', item.fkRefs.session.syncUuid);
-				const student = await this.findBySyncUuid(manager, 'User', item.fkRefs.student.syncUuid);
+			} else if (
+				meta.name === 'AttendanceRecord' &&
+				item.fkRefs.session?.syncUuid &&
+				item.fkRefs.student?.syncUuid
+			) {
+				const session = await this.findBySyncUuid(
+					manager,
+					'AttendanceSession',
+					item.fkRefs.session.syncUuid,
+				);
+				const student = await this.findBySyncUuid(
+					manager,
+					'User',
+					item.fkRefs.student.syncUuid,
+				);
 				if (session && student) {
 					existing = await repo
 						.createQueryBuilder('ar')
@@ -507,9 +605,21 @@ export class SyncService implements OnModuleInit {
 						.getOne()
 						.catch(() => null);
 				}
-			} else if (meta.name === 'StudentCriterionScore' && item.fkRefs.student?.syncUuid && item.fkRefs.criterion?.syncUuid) {
-				const student = await this.findBySyncUuid(manager, 'User', item.fkRefs.student.syncUuid);
-				const criterion = await this.findBySyncUuid(manager, 'Criterion', item.fkRefs.criterion.syncUuid);
+			} else if (
+				meta.name === 'StudentCriterionScore' &&
+				item.fkRefs.student?.syncUuid &&
+				item.fkRefs.criterion?.syncUuid
+			) {
+				const student = await this.findBySyncUuid(
+					manager,
+					'User',
+					item.fkRefs.student.syncUuid,
+				);
+				const criterion = await this.findBySyncUuid(
+					manager,
+					'Criterion',
+					item.fkRefs.criterion.syncUuid,
+				);
 				if (student && criterion) {
 					existing = await repo
 						.createQueryBuilder('sc')
@@ -521,9 +631,21 @@ export class SyncService implements OnModuleInit {
 						.getOne()
 						.catch(() => null);
 				}
-			} else if (meta.name === 'UserToCourse' && item.fkRefs.user?.syncUuid && item.fkRefs.course?.syncUuid) {
-				const u = await this.findBySyncUuid(manager, 'User', item.fkRefs.user.syncUuid);
-				const c = await this.findBySyncUuid(manager, 'Course', item.fkRefs.course.syncUuid);
+			} else if (
+				meta.name === 'UserToCourse' &&
+				item.fkRefs.user?.syncUuid &&
+				item.fkRefs.course?.syncUuid
+			) {
+				const u = await this.findBySyncUuid(
+					manager,
+					'User',
+					item.fkRefs.user.syncUuid,
+				);
+				const c = await this.findBySyncUuid(
+					manager,
+					'Course',
+					item.fkRefs.course.syncUuid,
+				);
 				if (u && c) {
 					existing = await repo
 						.createQueryBuilder('utc')
@@ -535,9 +657,21 @@ export class SyncService implements OnModuleInit {
 						.getOne()
 						.catch(() => null);
 				}
-			} else if (meta.name === 'UserToGroup' && item.fkRefs.user?.syncUuid && item.fkRefs.group?.syncUuid) {
-				const u = await this.findBySyncUuid(manager, 'User', item.fkRefs.user.syncUuid);
-				const g = await this.findBySyncUuid(manager, 'Group', item.fkRefs.group.syncUuid);
+			} else if (
+				meta.name === 'UserToGroup' &&
+				item.fkRefs.user?.syncUuid &&
+				item.fkRefs.group?.syncUuid
+			) {
+				const u = await this.findBySyncUuid(
+					manager,
+					'User',
+					item.fkRefs.user.syncUuid,
+				);
+				const g = await this.findBySyncUuid(
+					manager,
+					'Group',
+					item.fkRefs.group.syncUuid,
+				);
 				if (u && g) {
 					existing = await repo
 						.createQueryBuilder('utg')
@@ -555,9 +689,14 @@ export class SyncService implements OnModuleInit {
 		// Validación estricta de unicidad de voto en ElectionBallot
 		if (!existing && meta.name === 'ElectionBallot' && item.fkRefs) {
 			const electionRef = item.fkRefs.election?.syncUuid;
-			const voterRef = item.fkRefs.voter?.syncUuid || item.fkRefs.student?.syncUuid;
+			const voterRef =
+				item.fkRefs.voter?.syncUuid || item.fkRefs.student?.syncUuid;
 			if (electionRef && voterRef) {
-				const election = await this.findBySyncUuid(manager, 'Election', electionRef);
+				const election = await this.findBySyncUuid(
+					manager,
+					'Election',
+					electionRef,
+				);
 				const voter = await this.findBySyncUuid(manager, 'User', voterRef);
 				if (election && voter) {
 					const dupVote = await repo
@@ -576,10 +715,16 @@ export class SyncService implements OnModuleInit {
 		}
 
 		// Last-Write-Wins por updatedAt (si el registro local es igual o más reciente, no reescribir ni duplicar)
-		if (existing && (existing as any).updatedAt && data.updatedAt) {
+		const isBootstrapPlaceholder =
+			existing && (existing as any).originDeviceId === 'cloud_restore';
+		if (existing && !isBootstrapPlaceholder && (existing as any).updatedAt && data.updatedAt) {
 			const localTime = new Date((existing as any).updatedAt).getTime();
 			const remoteTime = new Date(data.updatedAt).getTime();
-			if (!Number.isNaN(localTime) && !Number.isNaN(remoteTime) && localTime >= remoteTime) {
+			if (
+				!Number.isNaN(localTime) &&
+				!Number.isNaN(remoteTime) &&
+				localTime >= remoteTime
+			) {
 				if ((existing as any).syncUuid === syncUuid) {
 					return 'conflict';
 				}
@@ -589,7 +734,9 @@ export class SyncService implements OnModuleInit {
 			}
 		}
 
-		const entityInstance: Record<string, any> = existing ? { ...existing } : repo.create();
+		const entityInstance: Record<string, any> = existing
+			? { ...existing }
+			: repo.create();
 		const validColumnProps = new Set(
 			meta.columns.filter((c) => !c.isPrimary).map((c) => c.propertyName),
 		);
@@ -605,6 +752,11 @@ export class SyncService implements OnModuleInit {
 
 		entityInstance.syncUuid = syncUuid;
 
+		if (meta.name === 'User' && !existing && !entityInstance.password) {
+			entityInstance.password =
+				'$2a$10$7EqJtq98hPqEX7fNZaFWoOHi6A8l2V6lV0x2e2o1l0bH0sY0u0e2.';
+		}
+
 		// Resolver relaciones FK usando syncUuid (cache primero)
 		if (item.fkRefs) {
 			for (const [relProp, ref] of Object.entries(item.fkRefs)) {
@@ -612,7 +764,11 @@ export class SyncService implements OnModuleInit {
 				const cacheKey = `${ref.targetEntity}:${ref.syncUuid}`;
 				let targetEntity = cache?.get(cacheKey);
 				if (targetEntity === undefined) {
-					targetEntity = await this.findBySyncUuid(manager, ref.targetEntity, ref.syncUuid);
+					targetEntity = await this.findBySyncUuid(
+						manager,
+						ref.targetEntity,
+						ref.syncUuid,
+					);
 					if (targetEntity && cache) {
 						cache.set(cacheKey, targetEntity);
 					}
@@ -672,9 +828,12 @@ export class SyncService implements OnModuleInit {
 			return true;
 		}
 		if (meta.relations.some((r) => r.propertyName === 'institute')) {
-			qb.innerJoin('e.institute', '_instFilter').andWhere('_instFilter.id = :instId', {
-				instId: instituteId,
-			});
+			qb.innerJoin('e.institute', '_instFilter').andWhere(
+				'_instFilter.id = :instId',
+				{
+					instId: instituteId,
+				},
+			);
 			return true;
 		}
 
@@ -710,7 +869,9 @@ export class SyncService implements OnModuleInit {
 			// Verify every relation hop exists on metadata before joining
 			let currentMeta: EntityMetadata | undefined = meta;
 			for (const relName of chain) {
-				const rel = currentMeta?.relations.find((r) => r.propertyName === relName);
+				const rel = currentMeta?.relations.find(
+					(r) => r.propertyName === relName,
+				);
 				if (!rel) {
 					this.logger.warn(
 						`applyInstituteFilter: relación '${relName}' no encontrada en '${currentMeta?.name}' (origen '${meta.name}')`,
@@ -788,7 +949,9 @@ export class SyncService implements OnModuleInit {
 		if (chain && chain.length > 0) {
 			let currentMeta: EntityMetadata | undefined = meta;
 			for (const relName of chain) {
-				const rel = currentMeta?.relations.find((r) => r.propertyName === relName);
+				const rel = currentMeta?.relations.find(
+					(r) => r.propertyName === relName,
+				);
 				if (!rel) return false;
 				currentMeta = rel.inverseEntityMetadata;
 			}
@@ -827,15 +990,22 @@ export class SyncService implements OnModuleInit {
 	/**
 	 * Cuenta cuántos registros locales pendientes de subir existen posteriores a `sinceIso`.
 	 */
-	public async countPendingChanges(sinceIso?: string, instituteId?: number): Promise<number> {
+	public async countPendingChanges(
+		sinceIso?: string,
+		instituteId?: number,
+	): Promise<number> {
 		const sinceDate = sinceIso ? new Date(sinceIso) : new Date(0);
 		let total = 0;
 
 		for (const entityName of SYNC_ENTITY_ORDER) {
 			const meta = this.getEntityMetadataByName(entityName);
 			if (!meta) continue;
-			const hasUpdatedAt = meta.columns.some((c) => c.propertyName === 'updatedAt');
-			const hasSyncUuid = meta.columns.some((c) => c.propertyName === 'syncUuid');
+			const hasUpdatedAt = meta.columns.some(
+				(c) => c.propertyName === 'updatedAt',
+			);
+			const hasSyncUuid = meta.columns.some(
+				(c) => c.propertyName === 'syncUuid',
+			);
 			if (!hasUpdatedAt || !hasSyncUuid) continue;
 
 			const qb = this.dataSource
@@ -881,8 +1051,13 @@ export class SyncService implements OnModuleInit {
 		let startLastId: number | string | null = null;
 		if (cursor) {
 			try {
-				const decoded = JSON.parse(Buffer.from(cursor, 'base64').toString('utf8'));
-				if (typeof decoded.entityIndex === 'number' && decoded.entityIndex >= 0) {
+				const decoded = JSON.parse(
+					Buffer.from(cursor, 'base64').toString('utf8'),
+				);
+				if (
+					typeof decoded.entityIndex === 'number' &&
+					decoded.entityIndex >= 0
+				) {
 					startEntityIndex = decoded.entityIndex;
 				}
 				if (typeof decoded.offset === 'number' && decoded.offset >= 0) {
@@ -900,11 +1075,17 @@ export class SyncService implements OnModuleInit {
 			} catch (_) {}
 		}
 
-		for (let entityIndex = startEntityIndex; entityIndex < SYNC_ENTITY_ORDER.length; entityIndex++) {
+		for (
+			let entityIndex = startEntityIndex;
+			entityIndex < SYNC_ENTITY_ORDER.length;
+			entityIndex++
+		) {
 			const entityName = SYNC_ENTITY_ORDER[entityIndex];
 			const isResumeEntity = entityIndex === startEntityIndex;
 			const offset = isResumeEntity ? startOffset : 0;
-			const useKeyset = Boolean(isResumeEntity && startLastUpdatedAt && startLastId !== null);
+			const useKeyset = Boolean(
+				isResumeEntity && startLastUpdatedAt && startLastId !== null,
+			);
 
 			if (items.length >= safeLimit) {
 				hasMore = true;
@@ -924,8 +1105,12 @@ export class SyncService implements OnModuleInit {
 
 			const meta = this.getEntityMetadataByName(entityName);
 			if (!meta) continue;
-			const hasUpdatedAt = meta.columns.some((c) => c.propertyName === 'updatedAt');
-			const hasSyncUuid = meta.columns.some((c) => c.propertyName === 'syncUuid');
+			const hasUpdatedAt = meta.columns.some(
+				(c) => c.propertyName === 'updatedAt',
+			);
+			const hasSyncUuid = meta.columns.some(
+				(c) => c.propertyName === 'syncUuid',
+			);
 			if (!hasUpdatedAt || !hasSyncUuid) continue;
 
 			const remaining = safeLimit - items.length;
@@ -959,6 +1144,10 @@ export class SyncService implements OnModuleInit {
 				qb.leftJoinAndSelect(`e.${rel}`, rel);
 			}
 
+			if (meta.name === 'User') {
+				qb.addSelect('e.password');
+			}
+
 			const allowed = this.applyInstituteFilter(qb, meta, instituteId);
 			if (!allowed) continue;
 
@@ -975,7 +1164,9 @@ export class SyncService implements OnModuleInit {
 					msg.includes('does not exist') ||
 					msg.includes('no such column')
 				) {
-					this.logger.warn(`[SyncService] Omitiendo entidad '${entityName}' en pullChanges: ${msg}`);
+					this.logger.warn(
+						`[SyncService] Omitiendo entidad '${entityName}' en pullChanges: ${msg}`,
+					);
 					continue;
 				}
 				throw err;
@@ -984,7 +1175,9 @@ export class SyncService implements OnModuleInit {
 				hasMore = true;
 				rows.pop();
 				const lastRow = rows[rows.length - 1];
-				const lastRowUpdatedAt = lastRow?.updatedAt ? new Date(lastRow.updatedAt) : null;
+				const lastRowUpdatedAt = lastRow?.updatedAt
+					? new Date(lastRow.updatedAt)
+					: null;
 				const lastRowId = lastRow?.[pkProp];
 				nextCursor = Buffer.from(
 					JSON.stringify(
@@ -1007,7 +1200,8 @@ export class SyncService implements OnModuleInit {
 					if (col.isPrimary) continue;
 					const val = row[col.propertyName];
 					if (val !== undefined) {
-						data[col.propertyName] = val instanceof Date ? val.toISOString() : val;
+						data[col.propertyName] =
+							val instanceof Date ? val.toISOString() : val;
 					}
 				}
 
@@ -1048,7 +1242,9 @@ export class SyncService implements OnModuleInit {
 	 * Indexa archivos locales de uploads en sync_file_manifest calculando su sha256.
 	 * Excluye la carpeta `informes/` ya que los boletines oficiales se generan bajo demanda.
 	 */
-	public async indexLocalUploads(instituteId?: number): Promise<SyncFileManifest[]> {
+	public async indexLocalUploads(
+		instituteId?: number,
+	): Promise<SyncFileManifest[]> {
 		const uploadsDir = getUploadsDir();
 		if (!existsSync(uploadsDir)) return [];
 
@@ -1068,7 +1264,12 @@ export class SyncService implements OnModuleInit {
 				const full = join(dir, entry.name);
 				if (entry.isDirectory()) {
 					if (entry.name === 'informes') continue;
-					if (isRoot && instPrefix && entry.name.startsWith('inst_') && entry.name !== instPrefix) {
+					if (
+						isRoot &&
+						instPrefix &&
+						entry.name.startsWith('inst_') &&
+						entry.name !== instPrefix
+					) {
 						continue;
 					}
 					walk(full, false);
@@ -1083,14 +1284,36 @@ export class SyncService implements OnModuleInit {
 		};
 		walk(uploadsDir, true);
 
+		const existingManifests = await this.fileManifestRepo.find();
+		const byRelPath = new Map<string, SyncFileManifest>();
+		const bySha = new Map<string, SyncFileManifest>();
+		for (const row of existingManifests) {
+			if (row.relativePath) byRelPath.set(row.relativePath, row);
+			if (row.sha256) bySha.set(row.sha256, row);
+		}
+
 		const manifests: SyncFileManifest[] = [];
 		for (const fullPath of files) {
 			const relPath = relative(uploadsDir, fullPath).replace(/\\/g, '/');
 			const stats = statSync(fullPath);
+			const cached = byRelPath.get(relPath);
+			if (cached && Number(cached.size) === stats.size && cached.sha256) {
+				if (
+					instituteId &&
+					!cached.instituteId &&
+					relPath.startsWith(`inst_${instituteId}/`)
+				) {
+					cached.instituteId = instituteId;
+					await this.fileManifestRepo.save(cached);
+				}
+				manifests.push(cached);
+				continue;
+			}
+
 			const buf = readFileSync(fullPath);
 			const sha256 = createHash('sha256').update(buf).digest('hex');
 
-			let existing = await this.fileManifestRepo.findOne({ where: { sha256 } });
+			let existing = bySha.get(sha256) || null;
 			if (!existing) {
 				existing = this.fileManifestRepo.create({
 					instituteId: instituteId ?? null,
@@ -1103,8 +1326,14 @@ export class SyncService implements OnModuleInit {
 					size: stats.size,
 					uploadedToTarget: false,
 				});
-				await this.fileManifestRepo.save(existing);
-			} else if (instituteId && !existing.instituteId && relPath.startsWith(`inst_${instituteId}/`)) {
+				existing = await this.fileManifestRepo.save(existing);
+				bySha.set(sha256, existing);
+				byRelPath.set(relPath, existing);
+			} else if (
+				instituteId &&
+				!existing.instituteId &&
+				relPath.startsWith(`inst_${instituteId}/`)
+			) {
 				existing.instituteId = instituteId;
 				await this.fileManifestRepo.save(existing);
 			}
@@ -1122,10 +1351,14 @@ export class SyncService implements OnModuleInit {
 		const present: string[] = [];
 
 		for (const sha of clean) {
-			const found = await this.fileManifestRepo.findOne({ where: { sha256: sha } });
+			const found = await this.fileManifestRepo.findOne({
+				where: { sha256: sha },
+			});
 			if (
 				found &&
-				(!instituteId || !found.instituteId || Number(found.instituteId) === Number(instituteId)) &&
+				(!instituteId ||
+					!found.instituteId ||
+					Number(found.instituteId) === Number(instituteId)) &&
 				(await this.cloudStorage.exists(found.relativePath))
 			) {
 				present.push(sha);
@@ -1166,7 +1399,8 @@ export class SyncService implements OnModuleInit {
 				authUserId,
 			);
 			candidates = candidates.filter((m) => {
-				if (m.relativePath && allowedCorpus.includes(m.relativePath)) return true;
+				if (m.relativePath && allowedCorpus.includes(m.relativePath))
+					return true;
 				if (m.filename && allowedCorpus.includes(m.filename)) return true;
 				return false;
 			});
@@ -1203,7 +1437,9 @@ export class SyncService implements OnModuleInit {
 				.query('SELECT * FROM institute WHERE id = $1', [Number(instituteId)])
 				.catch(() =>
 					this.dataSource
-						.query('SELECT * FROM institute WHERE id = ?', [Number(instituteId)])
+						.query('SELECT * FROM institute WHERE id = ?', [
+							Number(instituteId),
+						])
 						.catch(() => []),
 				);
 			if (Array.isArray(instRow)) {
@@ -1248,7 +1484,10 @@ export class SyncService implements OnModuleInit {
 
 			const pairs = catRows
 				.filter((r: any) => r.course?.id && r.area?.id)
-				.map((r: any) => ({ courseId: Number(r.course.id), areaId: Number(r.area.id) }));
+				.map((r: any) => ({
+					courseId: Number(r.course.id),
+					areaId: Number(r.area.id),
+				}));
 
 			if (pairs.length > 0) {
 				const lqb = this.dataSource
@@ -1331,7 +1570,9 @@ export class SyncService implements OnModuleInit {
 				.where('a.lessonId IN (:...lids)', { lids: lessonIds })
 				.getMany();
 			activities.forEach((a: any) => pushRowStrings(a));
-			const activityIds = activities.map((a: any) => Number(a.id)).filter((id) => id > 0);
+			const activityIds = activities
+				.map((a: any) => Number(a.id))
+				.filter((id) => id > 0);
 			if (activityIds.length > 0) {
 				const evQb = this.dataSource
 					.getRepository('ActivityEvidence')
@@ -1352,7 +1593,9 @@ export class SyncService implements OnModuleInit {
 				.where('q.lessonId IN (:...lids)', { lids: lessonIds })
 				.getMany();
 			quizzes.forEach((q: any) => pushRowStrings(q));
-			const quizIds = quizzes.map((q: any) => Number(q.id)).filter((id) => id > 0);
+			const quizIds = quizzes
+				.map((q: any) => Number(q.id))
+				.filter((id) => id > 0);
 			if (quizIds.length > 0) {
 				const scans = await this.dataSource
 					.getRepository('QuizScan')
@@ -1383,11 +1626,16 @@ export class SyncService implements OnModuleInit {
 			throw new BadRequestException('Archivo requerido');
 		}
 		const actualSha = createHash('sha256').update(file.buffer).digest('hex');
-		if (expectedSha256 && expectedSha256.toLowerCase() !== actualSha.toLowerCase()) {
+		if (
+			expectedSha256 &&
+			expectedSha256.toLowerCase() !== actualSha.toLowerCase()
+		) {
 			throw new BadRequestException('El hash sha256 del archivo no coincide');
 		}
 
-		let safeRel = normalize(relativePath || file.originalname || `${actualSha}.bin`)
+		let safeRel = normalize(
+			relativePath || file.originalname || `${actualSha}.bin`,
+		)
 			.replace(/^(\.\.(\/|\\|$))+/, '')
 			.replace(/\\/g, '/');
 
@@ -1403,7 +1651,9 @@ export class SyncService implements OnModuleInit {
 			file.mimetype || 'application/octet-stream',
 		);
 
-		let manifest = await this.fileManifestRepo.findOne({ where: { sha256: actualSha } });
+		let manifest = await this.fileManifestRepo.findOne({
+			where: { sha256: actualSha },
+		});
 		if (!manifest) {
 			manifest = this.fileManifestRepo.create({
 				instituteId: instituteId ?? null,
@@ -1415,7 +1665,8 @@ export class SyncService implements OnModuleInit {
 				uploadedToTarget: true,
 			});
 		} else {
-			if (instituteId && !manifest.instituteId) manifest.instituteId = instituteId;
+			if (instituteId && !manifest.instituteId)
+				manifest.instituteId = instituteId;
 			manifest.relativePath = safeRel;
 			manifest.size = file.size || file.buffer.length;
 		}
@@ -1444,7 +1695,9 @@ export class SyncService implements OnModuleInit {
 			throw new NotFoundException('Archivo no pertenece a esta institución');
 		}
 		if (!(await this.cloudStorage.exists(manifest.relativePath))) {
-			throw new NotFoundException('Archivo físico no encontrado en almacenamiento');
+			throw new NotFoundException(
+				'Archivo físico no encontrado en almacenamiento',
+			);
 		}
 		return {
 			stream: this.cloudStorage.getReadStream(manifest.relativePath),
@@ -1470,6 +1723,8 @@ export class SyncService implements OnModuleInit {
 		batchSize?: number;
 		mediaScope?: 'all' | 'my_load';
 		userSyncUuid?: string;
+		onProgress?: (done: number, total: number, currentName?: string) => void;
+		shouldCancel?: () => boolean;
 	}) {
 		const baseUrl = String(params.targetUrl || '').replace(/\/+$/, '');
 		if (!baseUrl) {
@@ -1505,17 +1760,56 @@ export class SyncService implements OnModuleInit {
 			headers['Authorization'] = effectiveAuthHeader;
 		}
 
-		const safeLimit = Math.min(Math.max(Number(params.batchSize) || 250, 50), 2000);
+		const safeLimit = Math.min(
+			Math.max(Number(params.batchSize) || 250, 50),
+			2000,
+		);
 
 		if (params.step === 'push') {
+			if (!state.lastPushAt && !params.since && !params.cursor) {
+				const pendingOutboxCount = await this.outboxRepo.count({
+					where: { syncedAt: IsNull() },
+				});
+				if (pendingOutboxCount === 0) {
+					const anyPulled = await this.stateRepo
+						.createQueryBuilder('s')
+						.where('s.lastPullAt IS NOT NULL')
+						.getCount();
+					if (anyPulled > 0) {
+						const now = new Date();
+						state.lastPushAt = now;
+						await this.stateRepo.save(state);
+						return {
+							step: 'push',
+							pushed: 0,
+							totalToPush: 0,
+							hasMore: false,
+							nextCursor: null,
+							since: now.toISOString(),
+							cutoff: now.toISOString(),
+							serverTime: now.toISOString(),
+							remaining: 0,
+							remote: null,
+						};
+					}
+				}
+			}
+
 			const since =
 				params.since ||
-				(state.lastPushAt ? state.lastPushAt.toISOString() : new Date(0).toISOString());
+				(state.lastPushAt
+					? state.lastPushAt.toISOString()
+					: new Date(0).toISOString());
 			const pushCutoff = params.cutoff || new Date().toISOString();
 			const totalToPush = !params.cursor
 				? await this.countPendingChanges(since, params.instituteId)
 				: undefined;
-			const batch = await this.pullChanges(since, safeLimit, params.instituteId, params.cursor || undefined);
+			const batch = await this.pullChanges(
+				since,
+				safeLimit,
+				params.instituteId,
+				params.cursor || undefined,
+			);
 			const items = batch.items || [];
 			let lastRemoteResult: any = null;
 			if (items.length > 0) {
@@ -1528,7 +1822,9 @@ export class SyncService implements OnModuleInit {
 					}),
 				});
 				if (!resp.ok) {
-					throw new BadRequestException(`Error en push remoto (${resp.status})`);
+					throw new BadRequestException(
+						`Error en push remoto (${resp.status})`,
+					);
 				}
 				lastRemoteResult = await resp.json();
 			}
@@ -1550,7 +1846,9 @@ export class SyncService implements OnModuleInit {
 					.catch(() => null);
 			}
 
-			const remaining = await this.outboxRepo.count({ where: { syncedAt: IsNull() } });
+			const remaining = await this.outboxRepo.count({
+				where: { syncedAt: IsNull() },
+			});
 			return {
 				step: 'push',
 				pushed: items.length,
@@ -1568,8 +1866,12 @@ export class SyncService implements OnModuleInit {
 		if (params.step === 'pull') {
 			const since =
 				params.since ||
-				(state.lastPullAt ? state.lastPullAt.toISOString() : new Date(0).toISOString());
-			const cursorParam = params.cursor ? `&cursor=${encodeURIComponent(params.cursor)}` : '';
+				(state.lastPullAt
+					? state.lastPullAt.toISOString()
+					: new Date(0).toISOString());
+			const cursorParam = params.cursor
+				? `&cursor=${encodeURIComponent(params.cursor)}`
+				: '';
 			const resp = await fetch(
 				`${baseUrl}/api/sync/pull?since=${encodeURIComponent(since)}&limit=${safeLimit}${cursorParam}`,
 				{ headers },
@@ -1619,11 +1921,13 @@ export class SyncService implements OnModuleInit {
 				body: JSON.stringify({ hashes }),
 			});
 			if (!checkResp.ok) {
-				throw new BadRequestException(`Error verificando archivos remotos (${checkResp.status})`);
+				throw new BadRequestException(
+					`Error verificando archivos remotos (${checkResp.status})`,
+				);
 			}
 			const { missing } = await checkResp.json();
 			const missingSet = new Set<string>(missing || []);
-			let uploaded = 0;
+			const toUpload: SyncFileManifest[] = [];
 
 			for (const manifest of manifests) {
 				if (!missingSet.has(manifest.sha256)) {
@@ -1633,38 +1937,67 @@ export class SyncService implements OnModuleInit {
 					}
 					continue;
 				}
-
-				const fullPath = join(getUploadsDir(), manifest.relativePath);
-				if (!existsSync(fullPath)) continue;
-				const buf = readFileSync(fullPath);
-				const form = new FormData();
-				form.append('file', new Blob([buf]), manifest.filename || 'file.bin');
-				form.append('sha256', manifest.sha256);
-				form.append('relativePath', manifest.relativePath);
-
-				const uploadHeaders: Record<string, string> = {
-					'X-Institute-Id': String(params.instituteId || 1),
-				};
-				if (syncApiKey) {
-					uploadHeaders['X-Sync-Key'] = syncApiKey;
-				}
-				if (effectiveAuthHeader) {
-					uploadHeaders['Authorization'] = effectiveAuthHeader;
-				}
-
-				const upResp = await fetch(`${baseUrl}/api/sync/files/upload`, {
-					method: 'POST',
-					headers: uploadHeaders,
-					body: form,
-				});
-				if (upResp.ok) {
-					manifest.uploadedToTarget = true;
-					await this.fileManifestRepo.save(manifest);
-					uploaded++;
+				if (existsSync(join(getUploadsDir(), manifest.relativePath))) {
+					toUpload.push(manifest);
 				}
 			}
 
-			return { step: 'upload_files', uploaded };
+			let uploaded = 0;
+			let processed = 0;
+			const totalToUpload = toUpload.length;
+			params.onProgress?.(0, totalToUpload);
+
+			if (totalToUpload > 0) {
+				let nextIdx = 0;
+				const workerCount = Math.min(3, totalToUpload);
+				const runWorker = async () => {
+					while (nextIdx < totalToUpload) {
+						if (params.shouldCancel?.()) return;
+						const manifest = toUpload[nextIdx++];
+						if (!manifest) continue;
+						try {
+							const fullPath = join(getUploadsDir(), manifest.relativePath);
+							const buf = readFileSync(fullPath);
+							const form = new FormData();
+							form.append(
+								'file',
+								new Blob([buf]),
+								manifest.filename || 'file.bin',
+							);
+							form.append('sha256', manifest.sha256);
+							form.append('relativePath', manifest.relativePath);
+
+							const uploadHeaders: Record<string, string> = {
+								'X-Institute-Id': String(params.instituteId || 1),
+							};
+							if (syncApiKey) uploadHeaders['X-Sync-Key'] = syncApiKey;
+							if (effectiveAuthHeader)
+								uploadHeaders['Authorization'] = effectiveAuthHeader;
+
+							const upResp = await fetch(`${baseUrl}/api/sync/files/upload`, {
+								method: 'POST',
+								headers: uploadHeaders,
+								body: form,
+							});
+							if (upResp.ok) {
+								manifest.uploadedToTarget = true;
+								await this.fileManifestRepo.save(manifest);
+								uploaded++;
+							}
+						} catch (_) {
+							// Continuar con el siguiente archivo
+						} finally {
+							processed++;
+							params.onProgress?.(processed, totalToUpload, manifest.filename);
+						}
+					}
+				};
+				await Promise.all(
+					Array.from({ length: workerCount }, () => runWorker()),
+				);
+			}
+
+			return { step: 'upload_files', uploaded, total: totalToUpload };
 		}
 
 		if (params.step === 'download_files') {
@@ -1674,7 +2007,9 @@ export class SyncService implements OnModuleInit {
 
 			const effectiveScope: 'all' | 'my_load' =
 				params.mediaScope ||
-				(this.networkDiscovery.getNodeRole() === 'lan_server' ? 'all' : 'my_load');
+				(this.networkDiscovery.getNodeRole() === 'lan_server'
+					? 'all'
+					: 'my_load');
 			const scopeParams = new URLSearchParams({ scope: effectiveScope });
 			if (params.userSyncUuid) {
 				scopeParams.set('userSyncUuid', params.userSyncUuid);
@@ -1695,42 +2030,75 @@ export class SyncService implements OnModuleInit {
 					size?: number;
 				}> = Array.isArray(manifestData?.files) ? manifestData.files : [];
 
-				for (const item of remoteFiles) {
-					if (!item?.sha256 || !item?.relativePath) continue;
+				const toDownload = remoteFiles.filter((item) => {
+					if (!item?.sha256 || !item?.relativePath) return false;
 					const safeRel = normalize(item.relativePath)
 						.replace(/^(\.\.(\/|\\|$))+/, '')
 						.replace(/\\/g, '/');
-					if (!safeRel || safeRel.startsWith('informes/')) continue;
-
+					if (!safeRel || safeRel.startsWith('informes/')) return false;
 					const localPath = join(getUploadsDir(), safeRel);
-					if (existsSync(localPath) && localHashes.has(item.sha256)) {
-						continue;
-					}
-					if (existsSync(localPath)) {
-						continue;
-					}
+					if (existsSync(localPath)) return false;
+					if (localHashes.has(item.sha256) && existsSync(localPath))
+						return false;
+					return true;
+				});
 
-					const fileResp = await fetch(
-						`${baseUrl}/api/sync/files/${encodeURIComponent(item.sha256)}`,
-						{
-							headers: {
-								'X-Institute-Id': String(params.instituteId || 1),
-								...(syncApiKey ? { 'X-Sync-Key': syncApiKey } : {}),
-								...(effectiveAuthHeader ? { Authorization: effectiveAuthHeader } : {}),
-							},
-						},
-					).catch(() => null);
+				const totalToDownload = toDownload.length;
+				let processed = 0;
+				params.onProgress?.(0, totalToDownload);
 
-					if (fileResp && fileResp.ok) {
-						const arrayBuf = await fileResp.arrayBuffer();
-						const dir = dirname(localPath);
-						if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-						writeFileSync(localPath, Buffer.from(arrayBuf));
-						downloaded++;
-					}
+				if (totalToDownload > 0) {
+					let nextIdx = 0;
+					const workerCount = Math.min(3, totalToDownload);
+					const runWorker = async () => {
+						while (nextIdx < totalToDownload) {
+							if (params.shouldCancel?.()) return;
+							const item = toDownload[nextIdx++];
+							if (!item) continue;
+							const safeRel = normalize(item.relativePath)
+								.replace(/^(\.\.(\/|\\|$))+/, '')
+								.replace(/\\/g, '/');
+							const localPath = join(getUploadsDir(), safeRel);
+							try {
+								const fileResp = await fetch(
+									`${baseUrl}/api/sync/files/${encodeURIComponent(item.sha256)}`,
+									{
+										headers: {
+											'X-Institute-Id': String(params.instituteId || 1),
+											...(syncApiKey ? { 'X-Sync-Key': syncApiKey } : {}),
+											...(effectiveAuthHeader
+												? { Authorization: effectiveAuthHeader }
+												: {}),
+										},
+									},
+								).catch(() => null);
+
+								if (fileResp && fileResp.ok) {
+									const arrayBuf = await fileResp.arrayBuffer();
+									const dir = dirname(localPath);
+									if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+									writeFileSync(localPath, Buffer.from(arrayBuf));
+									downloaded++;
+								}
+							} catch (_) {
+								// Continuar con el siguiente archivo
+							} finally {
+								processed++;
+								params.onProgress?.(
+									processed,
+									totalToDownload,
+									item.filename || safeRel,
+								);
+							}
+						}
+					};
+					await Promise.all(
+						Array.from({ length: workerCount }, () => runWorker()),
+					);
 				}
+
 				await this.indexLocalUploads(params.instituteId);
-				return { step: 'download_files', downloaded };
+				return { step: 'download_files', downloaded, total: totalToDownload };
 			}
 
 			// Respaldo legacy si el servidor remoto aún no expone /api/sync/files/manifest
@@ -1740,24 +2108,33 @@ export class SyncService implements OnModuleInit {
 				.select(['ae.pdfUrl', 'ae.filename'])
 				.where('ae.pdfUrl IS NOT NULL');
 			if (params.instituteId) {
-				evQb.andWhere('ae.instituteId = :instId', { instId: params.instituteId });
+				evQb.andWhere('ae.instituteId = :instId', {
+					instId: params.instituteId,
+				});
 			}
 			const evidences = await evQb.getMany().catch(() => []);
 
 			for (const ev of evidences) {
 				const rawUrl: string = ev.pdfUrl || '';
-				const rel = rawUrl.replace(/^\/?files\/uploads\//, '').replace(/^\/+/, '');
+				const rel = rawUrl
+					.replace(/^\/?files\/uploads\//, '')
+					.replace(/^\/+/, '');
 				if (!rel) continue;
 				const localPath = join(getUploadsDir(), rel);
 				if (existsSync(localPath)) continue;
 
-				const fileResp = await fetch(`${baseUrl}/files/uploads/${encodeURI(rel)}`, {
-					headers: {
-						'X-Institute-Id': String(params.instituteId || 1),
-						...(syncApiKey ? { 'X-Sync-Key': syncApiKey } : {}),
-						...(effectiveAuthHeader ? { Authorization: effectiveAuthHeader } : {}),
+				const fileResp = await fetch(
+					`${baseUrl}/files/uploads/${encodeURI(rel)}`,
+					{
+						headers: {
+							'X-Institute-Id': String(params.instituteId || 1),
+							...(syncApiKey ? { 'X-Sync-Key': syncApiKey } : {}),
+							...(effectiveAuthHeader
+								? { Authorization: effectiveAuthHeader }
+								: {}),
+						},
 					},
-				}).catch(() => null);
+				).catch(() => null);
 
 				if (fileResp && fileResp.ok) {
 					const arrayBuf = await fileResp.arrayBuffer();
@@ -1771,7 +2148,9 @@ export class SyncService implements OnModuleInit {
 			return { step: 'download_files', downloaded };
 		}
 
-		throw new BadRequestException(`Paso de sincronización desconocido: ${params.step}`);
+		throw new BadRequestException(
+			`Paso de sincronización desconocido: ${params.step}`,
+		);
 	}
 
 	/**
@@ -1779,9 +2158,17 @@ export class SyncService implements OnModuleInit {
 	 * que no estén referenciados por ningún registro activo en la base de datos.
 	 */
 	public async cleanupOrphanFiles(dryRun = false, instituteId?: number) {
-		const targetDir = instituteId ? getInstituteUploadsDir(instituteId) : getUploadsDir();
+		const targetDir = instituteId
+			? getInstituteUploadsDir(instituteId)
+			: getUploadsDir();
 		if (!existsSync(targetDir)) {
-			return { dryRun, orphanCount: 0, deletedCount: 0, freedBytes: 0, freedMB: 0 };
+			return {
+				dryRun,
+				orphanCount: 0,
+				deletedCount: 0,
+				freedBytes: 0,
+				freedMB: 0,
+			};
 		}
 
 		const candidateFiles = readdirSync(targetDir, { withFileTypes: true })
@@ -1789,7 +2176,13 @@ export class SyncService implements OnModuleInit {
 			.map((e) => e.name);
 
 		if (candidateFiles.length === 0) {
-			return { dryRun, orphanCount: 0, deletedCount: 0, freedBytes: 0, freedMB: 0 };
+			return {
+				dryRun,
+				orphanCount: 0,
+				deletedCount: 0,
+				freedBytes: 0,
+				freedMB: 0,
+			};
 		}
 
 		// Recolectar todo el texto/JSON/URLs de todas las columnas de texto activas en entityMetadatas
@@ -1823,11 +2216,17 @@ export class SyncService implements OnModuleInit {
 			});
 			if (textCols.length === 0) continue;
 
-			const hasDeletedAt = meta.columns.some((c) => c.propertyName === 'deletedAt');
+			const hasDeletedAt = meta.columns.some(
+				(c) => c.propertyName === 'deletedAt',
+			);
 			const selectList = textCols.map((c) => quote(c.databaseName)).join(', ');
-			const whereClause = hasDeletedAt ? ` WHERE ${quote('deletedAt')} IS NULL` : '';
+			const whereClause = hasDeletedAt
+				? ` WHERE ${quote('deletedAt')} IS NULL`
+				: '';
 			const rows: Array<Record<string, any>> = await this.dataSource
-				.query(`SELECT ${selectList} FROM ${quote(meta.tableName)}${whereClause}`)
+				.query(
+					`SELECT ${selectList} FROM ${quote(meta.tableName)}${whereClause}`,
+				)
 				.catch(() => []);
 
 			for (const row of rows) {
@@ -1882,7 +2281,8 @@ export class SyncService implements OnModuleInit {
 	public cancelClientSyncJob(): ClientSyncJobState {
 		if (this.clientJob.isSyncing) {
 			this.clientJob.cancelRequested = true;
-			this.clientJob.stepMessage = 'Pausando sincronización al terminar el lote actual...';
+			this.clientJob.stepMessage =
+				'Pausando sincronización al terminar el lote actual...';
 		}
 		return { ...this.clientJob };
 	}
@@ -1945,20 +2345,32 @@ export class SyncService implements OnModuleInit {
 		const direction = params.direction || 'both';
 		const includeFiles = params.includeFiles !== false;
 
-		const steps: Array<{ key: 'push' | 'pull' | 'upload_files' | 'download_files'; label: string }> = [];
+		const steps: Array<{
+			key: 'push' | 'pull' | 'upload_files' | 'download_files';
+			label: string;
+		}> = [];
 		// Subir primero (push) para proteger cambios locales recientes antes del pull
 		if (direction === 'upload' || direction === 'both') {
 			steps.push({ key: 'push', label: 'Enviando tus notas y registros...' });
 		}
 		if (direction === 'download' || direction === 'both') {
-			steps.push({ key: 'pull', label: 'Descargando notas y registros nuevos...' });
+			steps.push({
+				key: 'pull',
+				label: 'Descargando notas y registros nuevos...',
+			});
 		}
 		if (includeFiles) {
 			if (direction === 'upload' || direction === 'both') {
-				steps.push({ key: 'upload_files', label: 'Subiendo fotos y documentos adjuntos...' });
+				steps.push({
+					key: 'upload_files',
+					label: 'Subiendo fotos y documentos adjuntos...',
+				});
 			}
 			if (direction === 'download' || direction === 'both') {
-				steps.push({ key: 'download_files', label: 'Descargando fotos y documentos...' });
+				steps.push({
+					key: 'download_files',
+					label: 'Descargando fotos y documentos...',
+				});
 			}
 		}
 
@@ -2004,14 +2416,20 @@ export class SyncService implements OnModuleInit {
 						'X-Institute-Id': String(params.instituteId || 1),
 					};
 					if (syncApiKey) pullHeaders['X-Sync-Key'] = syncApiKey;
-					if (effectiveAuthHeader) pullHeaders['Authorization'] = effectiveAuthHeader;
+					if (effectiveAuthHeader)
+						pullHeaders['Authorization'] = effectiveAuthHeader;
 
 					const requestedYear =
-						params.year && Number.isFinite(Number(params.year)) ? Number(params.year) : undefined;
+						params.year && Number.isFinite(Number(params.year))
+							? Number(params.year)
+							: undefined;
 					const isFirstSync = !state.lastPullAt;
 					const isHistoricalYearSync = Boolean(requestedYear);
-					const effectiveYear = requestedYear ?? (isFirstSync ? new Date().getFullYear() : undefined);
-					const includeBase = params.includeBase ?? (isHistoricalYearSync ? false : true);
+					const effectiveYear =
+						requestedYear ??
+						(isFirstSync ? new Date().getFullYear() : undefined);
+					const includeBase =
+						params.includeBase ?? (isHistoricalYearSync ? false : true);
 
 					const since = isHistoricalYearSync
 						? new Date(0).toISOString()
@@ -2020,7 +2438,9 @@ export class SyncService implements OnModuleInit {
 							: new Date(0).toISOString();
 
 					const fetchPage = async (limit: number, pageCursor?: string) => {
-						const cursorParam = pageCursor ? `&cursor=${encodeURIComponent(pageCursor)}` : '';
+						const cursorParam = pageCursor
+							? `&cursor=${encodeURIComponent(pageCursor)}`
+							: '';
 						const yearParam = effectiveYear
 							? `&year=${encodeURIComponent(String(effectiveYear))}&includeBase=${includeBase ? 'true' : 'false'}`
 							: '';
@@ -2029,7 +2449,9 @@ export class SyncService implements OnModuleInit {
 							{ headers: pullHeaders },
 						);
 						if (!resp.ok) {
-							throw new BadRequestException(`Error en pull remoto (${resp.status})`);
+							throw new BadRequestException(
+								`Error en pull remoto (${resp.status})`,
+							);
 						}
 						return resp.json();
 					};
@@ -2039,12 +2461,16 @@ export class SyncService implements OnModuleInit {
 					const maxBatchSize = useLargeInitialBatches ? 3000 : 1500;
 					let batchCount = 0;
 					let totalMoved = 0;
-					let nextPagePromise: Promise<any> | null = fetchPage(batchSize, undefined);
+					let nextPagePromise: Promise<any> | null = fetchPage(
+						batchSize,
+						undefined,
+					);
 
 					while (nextPagePromise && batchCount < 10000) {
 						if (this.clientJob.cancelRequested) {
 							this.clientJob.currentStep = 'cancelled';
-							this.clientJob.stepMessage = 'Sincronización pausada por el usuario.';
+							this.clientJob.stepMessage =
+								'Sincronización pausada por el usuario.';
 							this.clientJob.finishedAt = new Date().toISOString();
 							this.clientJob.isSyncing = false;
 							return;
@@ -2122,7 +2548,8 @@ export class SyncService implements OnModuleInit {
 					while (hasMore && batchCount < 10000) {
 						if (this.clientJob.cancelRequested) {
 							this.clientJob.currentStep = 'cancelled';
-							this.clientJob.stepMessage = 'Sincronización pausada por el usuario.';
+							this.clientJob.stepMessage =
+								'Sincronización pausada por el usuario.';
 							this.clientJob.finishedAt = new Date().toISOString();
 							this.clientJob.isSyncing = false;
 							return;
@@ -2172,11 +2599,15 @@ export class SyncService implements OnModuleInit {
 							const span = Math.max(stepEnd - stepStart - 1, 1);
 							if (stepTotal > 0) {
 								const ratio = Math.min(totalMoved / stepTotal, 1);
-								this.clientJob.progress = Math.min(stepEnd - 1, stepStart + Math.round(ratio * span));
+								this.clientJob.progress = Math.min(
+									stepEnd - 1,
+									stepStart + Math.round(ratio * span),
+								);
 							} else {
 								this.clientJob.progress = Math.min(
 									stepEnd - 2,
-									stepStart + Math.floor((batchCount / (batchCount + 8)) * span),
+									stepStart +
+										Math.floor((batchCount / (batchCount + 8)) * span),
 								);
 							}
 						} else {
@@ -2189,6 +2620,8 @@ export class SyncService implements OnModuleInit {
 						await new Promise((resolve) => setTimeout(resolve, 25));
 					}
 				} else {
+					const stepStart = Math.round((i / totalSteps) * 100);
+					const stepEnd = Math.round(((i + 1) / totalSteps) * 100);
 					const data = await this.executeClientSyncStep({
 						step: s.key,
 						targetUrl: params.targetUrl,
@@ -2198,9 +2631,20 @@ export class SyncService implements OnModuleInit {
 						instituteId: params.instituteId,
 						mediaScope: params.mediaScope,
 						userSyncUuid: params.userSyncUuid,
+						shouldCancel: () => this.clientJob.cancelRequested,
+						onProgress: (done, total) => {
+							if (total > 0) {
+								const span = Math.max(stepEnd - stepStart, 1);
+								this.clientJob.progress = Math.min(
+									stepEnd,
+									stepStart + Math.round((done / total) * span),
+								);
+								this.clientJob.stepMessage = `${s.label} (${done.toLocaleString()} de ${total.toLocaleString()})`;
+							}
+						},
 					});
 					this.clientJob.results[s.key] = data;
-					this.clientJob.progress = Math.round(((i + 1) / totalSteps) * 100);
+					this.clientJob.progress = stepEnd;
 				}
 			}
 
@@ -2224,13 +2668,21 @@ export class SyncService implements OnModuleInit {
 		}
 	}
 
-	public async getAvailableYears(instituteId?: number): Promise<{ years: number[] }> {
+	public async getAvailableYears(
+		instituteId?: number,
+	): Promise<{ years: number[] }> {
 		const yearSet = new Set<number>([new Date().getFullYear()]);
-		const candidates = ['Lesson', 'Group', 'AttendanceSession', 'PeriodReportSheet'];
+		const candidates = [
+			'Lesson',
+			'Group',
+			'AttendanceSession',
+			'PeriodReportSheet',
+		];
 
 		for (const entityName of candidates) {
 			const meta = this.getEntityMetadataByName(entityName);
-			if (!meta || !meta.columns.some((c) => c.propertyName === 'year')) continue;
+			if (!meta || !meta.columns.some((c) => c.propertyName === 'year'))
+				continue;
 			try {
 				const qb = this.dataSource
 					.getRepository(meta.target)

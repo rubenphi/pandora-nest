@@ -103,9 +103,11 @@ export class AuthService {
 							name: remoteInst.name || 'Institución',
 							exist: true,
 							syncUuid: remoteInst.syncUuid || undefined,
+							originDeviceId: 'cloud_restore',
 						});
 					} else {
 						localInstitute.name = remoteInst.name || localInstitute.name;
+						localInstitute.originDeviceId = 'cloud_restore';
 						if (remoteInst.syncUuid && !localInstitute.syncUuid) {
 							localInstitute.syncUuid = remoteInst.syncUuid;
 						}
@@ -128,6 +130,9 @@ export class AuthService {
 					institute: localInstitute || undefined,
 				});
 				const saved = await userRepo.save(newUser);
+				await this.dataSource
+					.query('DELETE FROM sync_outbox WHERE syncedAt IS NULL')
+					.catch(() => null);
 				restoredUser = await this.userService.getUserByCode(saved.code);
 			}, 'cloud_restore');
 
