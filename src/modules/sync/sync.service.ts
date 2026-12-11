@@ -917,6 +917,31 @@ export class SyncService implements OnModuleInit {
 		return globalCatalogs.has(meta.name);
 	}
 
+	private static readonly YEAR_PATH_MAP: Record<string, string[]> = {
+		LessonItem: ['lesson'],
+		LessonPlan: ['lesson'],
+		Material: ['lesson'],
+		Activity: ['lesson'],
+		ActivityEvidence: ['activity', 'lesson'],
+		Quiz: ['lesson'],
+		QuizScan: ['quiz', 'lesson'],
+		Question: ['quiz', 'lesson'],
+		Option: ['question', 'quiz', 'lesson'],
+		Answer: ['question', 'quiz', 'lesson'],
+		Criterion: ['activity', 'lesson'],
+		StudentCriterionScore: ['activity', 'lesson'],
+		StudentCriterionPermission: ['activity', 'lesson'],
+		ReinforcementGradableItem: ['reinforcement'],
+		AttendanceRecord: ['session'],
+		PeriodReportSheetStudent: ['sheet'],
+		PollOption: ['poll'],
+		PollVote: ['poll'],
+		SurveyResponse: ['session'],
+		ElectionCandidate: ['election'],
+		ElectionVoterRegistry: ['election'],
+		ElectionBallot: ['election'],
+	};
+
 	private applyYearFilter(
 		qb: SelectQueryBuilder<any>,
 		meta: EntityMetadata,
@@ -934,32 +959,7 @@ export class SyncService implements OnModuleInit {
 			return true;
 		}
 
-		const yearPathMap: Record<string, string[]> = {
-			LessonItem: ['lesson'],
-			LessonPlan: ['lesson'],
-			Material: ['lesson'],
-			Activity: ['lesson'],
-			ActivityEvidence: ['activity', 'lesson'],
-			Quiz: ['lesson'],
-			QuizScan: ['quiz', 'lesson'],
-			Question: ['quiz', 'lesson'],
-			Option: ['question', 'quiz', 'lesson'],
-			Answer: ['question', 'quiz', 'lesson'],
-			Criterion: ['activity', 'lesson'],
-			StudentCriterionScore: ['activity', 'lesson'],
-			StudentCriterionPermission: ['activity', 'lesson'],
-			ReinforcementGradableItem: ['reinforcement'],
-			AttendanceRecord: ['session'],
-			PeriodReportSheetStudent: ['sheet'],
-			PollOption: ['poll'],
-			PollVote: ['poll'],
-			SurveyResponse: ['session'],
-			ElectionCandidate: ['election'],
-			ElectionVoterRegistry: ['election'],
-			ElectionBallot: ['election'],
-		};
-
-		const chain = yearPathMap[meta.name];
+		const chain = SyncService.YEAR_PATH_MAP[meta.name];
 		if (chain && chain.length > 0) {
 			let currentMeta: EntityMetadata | undefined = meta;
 			for (const relName of chain) {
@@ -1375,8 +1375,63 @@ export class SyncService implements OnModuleInit {
 		};
 	}
 
+	private parsePathMetadata(relPath: string): {
+		instituteId: number | null;
+		year: number | null;
+		moduleName: string | null;
+	} {
+		const clean = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+		const parts = clean.split('/').filter(Boolean);
+		let instituteId: number | null = null;
+		let idx = 0;
+		if (parts[0] && /^inst_\d+$/.test(parts[0])) {
+			instituteId = Number(parts[0].replace('inst_', ''));
+			idx = 1;
+		}
+		const seg = parts[idx];
+		if (!seg) {
+			return { instituteId, year: null, moduleName: null };
+		}
+		if (/^\d{4}$/.test(seg)) {
+			const parsedYear = Number(seg);
+			return {
+				instituteId,
+				year: parsedYear >= 1900 && parsedYear <= 2100 ? parsedYear : null,
+				moduleName: parts[idx + 1] || null,
+			};
+		}
+		if (parts.length - idx >= 2) {
+			return { instituteId, year: null, moduleName: seg };
+		}
+		return { instituteId, year: null, moduleName: null };
+	}
+
+	private isTransversalProtectedPath(relPath: string): boolean {
+		const meta = this.parsePathMetadata(relPath);
+		if (meta.year !== null) return false;
+		return Boolean(
+			meta.moduleName &&
+				[
+					'branding',
+					'omr_templates',
+					'users',
+					'materials',
+					'questions',
+				].includes(meta.moduleName),
+		);
+	}
+
+	private isOrphanProtectedPath(relPath: string): boolean {
+		const meta = this.parsePathMetadata(relPath);
+		if (meta.year !== null) return false;
+		return Boolean(
+			meta.moduleName &&
+				['branding', 'omr_templates'].includes(meta.moduleName),
+		);
+	}
+
 	/**
-	 * Indexa archivos locales de uploads en sync_file_manifest calculando su sha256.
+	 * Indexa archivos locales de uploads (o uploads/inst_<instituteId>/) en sync_file_manifest calculando su sha256.
 	 * Excluye la carpeta `informes/` ya que los boletines oficiales se generan bajo demanda.
 	 */
 	public async indexLocalUploads(
@@ -1394,32 +1449,23 @@ export class SyncService implements OnModuleInit {
 			.catch(() => null);
 
 		const files: string[] = [];
-		const instPrefix = instituteId ? `inst_${instituteId}` : null;
+		const scanRoot = instituteId
+			? join(uploadsDir, `inst_${Number(instituteId)}`)
+			: uploadsDir;
+		if (!existsSync(scanRoot)) return [];
 
-		const walk = (dir: string, isRoot = false) => {
+		const walk = (dir: string) => {
 			for (const entry of readdirSync(dir, { withFileTypes: true })) {
 				const full = join(dir, entry.name);
 				if (entry.isDirectory()) {
 					if (entry.name === 'informes') continue;
-					if (
-						isRoot &&
-						instPrefix &&
-						entry.name.startsWith('inst_') &&
-						entry.name !== instPrefix
-					) {
-						continue;
-					}
-					walk(full, false);
+					walk(full);
 				} else if (entry.isFile()) {
-					if (isRoot && instituteId && Number(instituteId) !== 1) {
-						// Archivos legacy en raíz solo pertenecen a la institución inicial (1)
-						continue;
-					}
 					files.push(full);
 				}
 			}
 		};
-		walk(uploadsDir, true);
+		walk(scanRoot);
 
 		const existingManifests = await this.fileManifestRepo.find();
 		const byRelPath = new Map<string, SyncFileManifest>();
@@ -1432,15 +1478,28 @@ export class SyncService implements OnModuleInit {
 		const manifests: SyncFileManifest[] = [];
 		for (const fullPath of files) {
 			const relPath = relative(uploadsDir, fullPath).replace(/\\/g, '/');
+			const pathMeta = this.parsePathMetadata(relPath);
 			const stats = statSync(fullPath);
 			const cached = byRelPath.get(relPath);
 			if (cached && Number(cached.size) === stats.size && cached.sha256) {
+				let changed = false;
 				if (
 					instituteId &&
 					!cached.instituteId &&
 					relPath.startsWith(`inst_${instituteId}/`)
 				) {
 					cached.instituteId = instituteId;
+					changed = true;
+				}
+				if (pathMeta.year !== null && cached.year !== pathMeta.year) {
+					cached.year = pathMeta.year;
+					changed = true;
+				}
+				if (pathMeta.moduleName && cached.moduleName !== pathMeta.moduleName) {
+					cached.moduleName = pathMeta.moduleName;
+					changed = true;
+				}
+				if (changed) {
 					await this.fileManifestRepo.save(cached);
 				}
 				manifests.push(cached);
@@ -1453,7 +1512,7 @@ export class SyncService implements OnModuleInit {
 			let existing = bySha.get(sha256) || null;
 			if (!existing) {
 				existing = this.fileManifestRepo.create({
-					instituteId: instituteId ?? null,
+					instituteId: instituteId ?? pathMeta.instituteId ?? null,
 					sha256,
 					relativePath: relPath,
 					filename: basename(fullPath),
@@ -1461,17 +1520,25 @@ export class SyncService implements OnModuleInit {
 						? 'application/pdf'
 						: 'application/octet-stream',
 					size: stats.size,
+					year: pathMeta.year,
+					moduleName: pathMeta.moduleName,
 					uploadedToTarget: false,
 				});
 				existing = await this.fileManifestRepo.save(existing);
 				bySha.set(sha256, existing);
 				byRelPath.set(relPath, existing);
 			} else if (
-				instituteId &&
-				!existing.instituteId &&
-				relPath.startsWith(`inst_${instituteId}/`)
+				(instituteId &&
+					!existing.instituteId &&
+					relPath.startsWith(`inst_${instituteId}/`)) ||
+				(pathMeta.year !== null && existing.year !== pathMeta.year) ||
+				(pathMeta.moduleName && existing.moduleName !== pathMeta.moduleName)
 			) {
-				existing.instituteId = instituteId;
+				if (instituteId && !existing.instituteId) {
+					existing.instituteId = instituteId;
+				}
+				if (pathMeta.year !== null) existing.year = pathMeta.year;
+				if (pathMeta.moduleName) existing.moduleName = pathMeta.moduleName;
 				await this.fileManifestRepo.save(existing);
 			}
 			manifests.push(existing);
@@ -1807,17 +1874,20 @@ export class SyncService implements OnModuleInit {
 			file.mimetype || 'application/octet-stream',
 		);
 
+		const pathMeta = this.parsePathMetadata(safeRel);
 		let manifest = await this.fileManifestRepo.findOne({
 			where: { sha256: actualSha },
 		});
 		if (!manifest) {
 			manifest = this.fileManifestRepo.create({
-				instituteId: instituteId ?? null,
+				instituteId: instituteId ?? pathMeta.instituteId ?? null,
 				sha256: actualSha,
 				relativePath: safeRel,
 				filename: basename(safeRel),
 				mimeType: file.mimetype || 'application/octet-stream',
 				size: file.size || file.buffer.length,
+				year: pathMeta.year,
+				moduleName: pathMeta.moduleName,
 				uploadedToTarget: true,
 			});
 		} else {
@@ -1825,6 +1895,8 @@ export class SyncService implements OnModuleInit {
 				manifest.instituteId = instituteId;
 			manifest.relativePath = safeRel;
 			manifest.size = file.size || file.buffer.length;
+			if (pathMeta.year !== null) manifest.year = pathMeta.year;
+			if (pathMeta.moduleName) manifest.moduleName = pathMeta.moduleName;
 		}
 		await this.fileManifestRepo.save(manifest);
 
@@ -2350,34 +2422,21 @@ export class SyncService implements OnModuleInit {
 	}
 
 	/**
-	 * Detecta y elimina archivos huérfanos en la carpeta de uploads de la institución
-	 * que no estén referenciados por ningún registro activo en la base de datos.
+	 * Detecta y elimina archivos huérfanos en el almacenamiento de la institución
+	 * (local o GCS) que no estén referenciados por ningún registro activo en la BD.
 	 */
 	public async cleanupOrphanFiles(dryRun = false, instituteId?: number) {
-		const targetDir = instituteId
-			? getInstituteUploadsDir(instituteId)
-			: getUploadsDir();
-		if (!existsSync(targetDir)) {
+		const relPrefix = instituteId ? `inst_${Number(instituteId)}` : '';
+		const candidateObjects = await this.cloudStorage.listObjects(relPrefix);
+
+		if (candidateObjects.length === 0) {
 			return {
 				dryRun,
 				orphanCount: 0,
 				deletedCount: 0,
 				freedBytes: 0,
 				freedMB: 0,
-			};
-		}
-
-		const candidateFiles = readdirSync(targetDir, { withFileTypes: true })
-			.filter((e) => e.isFile())
-			.map((e) => e.name);
-
-		if (candidateFiles.length === 0) {
-			return {
-				dryRun,
-				orphanCount: 0,
-				deletedCount: 0,
-				freedBytes: 0,
-				freedMB: 0,
+				sample: [],
 			};
 		}
 
@@ -2392,24 +2451,7 @@ export class SyncService implements OnModuleInit {
 			) {
 				continue;
 			}
-			const textCols = meta.columns.filter((c) => {
-				if (
-					c.propertyName === 'syncUuid' ||
-					c.propertyName === 'originDeviceId' ||
-					c.propertyName === 'password'
-				) {
-					return false;
-				}
-				const t = String(c.type || '').toLowerCase();
-				return (
-					t === 'text' ||
-					t === 'varchar' ||
-					t === 'simple-json' ||
-					t === 'json' ||
-					t === 'jsonb' ||
-					c.type === String
-				);
-			});
+			const textCols = this.getFileReferenceColumns(meta);
 			if (textCols.length === 0) continue;
 
 			const hasDeletedAt = meta.columns.some(
@@ -2434,30 +2476,28 @@ export class SyncService implements OnModuleInit {
 			}
 		}
 
-		const orphans: Array<{ filename: string; size: number }> = [];
-		let freedBytes = 0;
-
-		for (const filename of candidateFiles) {
-			if (!corpus.includes(filename)) {
-				const fullPath = join(targetDir, filename);
-				const size = statSync(fullPath).size;
-				orphans.push({ filename, size });
-				freedBytes += size;
-			}
-		}
+		const orphans = candidateObjects.filter(
+			(obj) =>
+				!this.isOrphanProtectedPath(obj.relativePath) &&
+				!corpus.includes(obj.filename),
+		);
+		const totalBytes = orphans.reduce((sum, o) => sum + o.size, 0);
 
 		let deletedCount = 0;
+		let freedBytes = 0;
 		if (!dryRun) {
-			const relPrefix = instituteId ? `inst_${Number(instituteId)}/` : '';
 			for (const orphan of orphans) {
 				try {
-					unlinkSync(join(targetDir, orphan.filename));
+					await this.cloudStorage.deleteObject(orphan.relativePath);
 					await this.fileManifestRepo
-						.delete({ relativePath: `${relPrefix}${orphan.filename}` })
+						.delete({ relativePath: orphan.relativePath })
 						.catch(() => null);
 					deletedCount++;
+					freedBytes += orphan.size;
 				} catch (_) {}
 			}
+		} else {
+			freedBytes = totalBytes;
 		}
 
 		return {
@@ -2467,6 +2507,232 @@ export class SyncService implements OnModuleInit {
 			freedBytes,
 			freedMB: Math.round((freedBytes / (1024 * 1024)) * 100) / 100,
 			sample: orphans.slice(0, 20).map((o) => o.filename),
+		};
+	}
+
+	private getFileReferenceColumns(meta: EntityMetadata) {
+		return meta.columns.filter((c) => {
+			if (
+				c.propertyName === 'syncUuid' ||
+				c.propertyName === 'originDeviceId' ||
+				c.propertyName === 'password'
+			) {
+				return false;
+			}
+			const t = String(c.type || '').toLowerCase();
+			return (
+				t === 'text' ||
+				t === 'varchar' ||
+				t === 'simple-json' ||
+				t === 'json' ||
+				t === 'jsonb' ||
+				c.type === String
+			);
+		});
+	}
+
+	private appendRowValuesToCorpus(rows: Array<Record<string, any>>): string {
+		let chunk = '';
+		for (const row of rows) {
+			for (const val of Object.values(row)) {
+				if (typeof val === 'string' && val.length > 0) {
+					chunk += '\n' + val;
+				} else if (val && typeof val === 'object') {
+					try {
+						chunk += '\n' + JSON.stringify(val);
+					} catch (_) {}
+				}
+			}
+		}
+		return chunk;
+	}
+
+	private applyOtherYearsFilter(
+		qb: SelectQueryBuilder<any>,
+		meta: EntityMetadata,
+		year: number,
+	): boolean {
+		if (meta.columns.some((c) => c.propertyName === 'year')) {
+			qb.andWhere('(e.year IS NULL OR e.year <> :syncYear)', {
+				syncYear: year,
+			});
+			return true;
+		}
+
+		const chain = SyncService.YEAR_PATH_MAP[meta.name];
+		if (chain && chain.length > 0) {
+			let currentMeta: EntityMetadata | undefined = meta;
+			for (const relName of chain) {
+				const rel = currentMeta?.relations.find(
+					(r) => r.propertyName === relName,
+				);
+				if (!rel) return false;
+				currentMeta = rel.inverseEntityMetadata;
+			}
+			let alias = 'e';
+			chain.forEach((relName, idx) => {
+				const nextAlias = `_oy${idx}`;
+				qb.innerJoin(`${alias}.${relName}`, nextAlias);
+				alias = nextAlias;
+			});
+			qb.andWhere(`(${alias}.year IS NULL OR ${alias}.year <> :syncYear)`, {
+				syncYear: year,
+			});
+			return true;
+		}
+
+		const yearStart = new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0));
+		const yearEnd = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
+
+		if (meta.name === 'ObservationDescargo') {
+			qb.innerJoin('e.observacion', '_obsOtherYear').andWhere(
+				'(_obsOtherYear.createdAt < :yearStart OR _obsOtherYear.createdAt > :yearEnd)',
+				{ yearStart, yearEnd },
+			);
+			return true;
+		}
+
+		if (meta.columns.some((c) => c.propertyName === 'createdAt')) {
+			qb.andWhere(
+				'(e.createdAt < :yearStart OR e.createdAt > :yearEnd)',
+				{ yearStart, yearEnd },
+			);
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * Plan 32: Elimina exclusivamente archivos binarios asociados a un año lectivo
+	 * específico (local o en la nube), protegiendo archivos de branding, fotos de
+	 * usuarios y cualquier archivo referenciado también en otros años.
+	 * No modifica filas de BD ni registra eventos en sync_outbox.
+	 */
+	public async cleanupFilesByYear(params: {
+		year: number;
+		dryRun?: boolean;
+		instituteId?: number;
+	}) {
+		const year = Number(params?.year);
+		if (!Number.isInteger(year) || year < 1900 || year > 2100) {
+			throw new BadRequestException('Año inválido para limpieza de archivos');
+		}
+		const dryRun = Boolean(params?.dryRun);
+		const instituteId = params?.instituteId;
+		const relPrefix = instituteId ? `inst_${Number(instituteId)}` : '';
+
+		const existingObjects = await this.cloudStorage.listObjects(relPrefix);
+		if (existingObjects.length === 0) {
+			return {
+				dryRun,
+				year,
+				fileCount: 0,
+				deletedCount: 0,
+				totalBytes: 0,
+				totalMB: 0,
+				freedBytes: 0,
+				freedMB: 0,
+				sample: [],
+			};
+		}
+
+		let yearCorpus = '';
+		let protectedCorpus = '';
+
+		for (const meta of this.dataSource.entityMetadatas) {
+			if (
+				meta.tableName === 'sync_outbox' ||
+				meta.tableName === 'sync_state' ||
+				meta.tableName === 'sync_file_manifest'
+			) {
+				continue;
+			}
+
+			const textCols = this.getFileReferenceColumns(meta);
+			if (textCols.length === 0) continue;
+
+			const repo = this.dataSource.getRepository(meta.target);
+			const selectCols = textCols.map((c) => `e.${c.propertyName}`);
+			const hasDeletedAt = meta.columns.some(
+				(c) => c.propertyName === 'deletedAt',
+			);
+
+			// 1. Entidades base/transversales (institutes, users, etc.): siempre protegidas
+			if (SYNC_BASE_ENTITIES.has(meta.name)) {
+				const qbProt = repo.createQueryBuilder('e').select(selectCols);
+				if (hasDeletedAt) qbProt.andWhere('e.deletedAt IS NULL');
+				if (this.applyInstituteFilter(qbProt, meta, instituteId)) {
+					const rows = await qbProt.getMany().catch(() => []);
+					protectedCorpus += this.appendRowValuesToCorpus(rows);
+				}
+				continue;
+			}
+
+			// 2. Registros del año objetivo -> candidatos a limpieza
+			const qbYear = repo.createQueryBuilder('e').select(selectCols);
+			if (hasDeletedAt) qbYear.andWhere('e.deletedAt IS NULL');
+			if (
+				this.applyInstituteFilter(qbYear, meta, instituteId) &&
+				this.applyYearFilter(qbYear, meta, year, false)
+			) {
+				const rows = await qbYear.getMany().catch(() => []);
+				yearCorpus += this.appendRowValuesToCorpus(rows);
+			}
+
+			// 3. Registros de otros años -> protegidos si comparten el mismo archivo
+			const qbOther = repo.createQueryBuilder('e').select(selectCols);
+			if (hasDeletedAt) qbOther.andWhere('e.deletedAt IS NULL');
+			if (
+				this.applyInstituteFilter(qbOther, meta, instituteId) &&
+				this.applyOtherYearsFilter(qbOther, meta, year)
+			) {
+				const otherRows = await qbOther.getMany().catch(() => []);
+				protectedCorpus += this.appendRowValuesToCorpus(otherRows);
+			}
+		}
+
+		const candidates = existingObjects.filter((obj) => {
+			if (this.isTransversalProtectedPath(obj.relativePath)) {
+				return false;
+			}
+			const pathMeta = this.parsePathMetadata(obj.relativePath);
+			if (pathMeta.year !== null && pathMeta.year !== year) {
+				return false;
+			}
+			return (
+				yearCorpus.includes(obj.filename) &&
+				!protectedCorpus.includes(obj.filename)
+			);
+		});
+		const totalBytes = candidates.reduce((sum, c) => sum + c.size, 0);
+		const totalMB = Math.round((totalBytes / (1024 * 1024)) * 100) / 100;
+
+		let deletedCount = 0;
+		let freedBytes = 0;
+		if (!dryRun) {
+			for (const item of candidates) {
+				try {
+					await this.cloudStorage.deleteObject(item.relativePath);
+					await this.fileManifestRepo
+						.delete({ relativePath: item.relativePath })
+						.catch(() => null);
+					deletedCount++;
+					freedBytes += item.size;
+				} catch (_) {}
+			}
+		}
+
+		return {
+			dryRun,
+			year,
+			fileCount: candidates.length,
+			deletedCount,
+			totalBytes,
+			totalMB,
+			freedBytes,
+			freedMB: dryRun ? 0 : Math.round((freedBytes / (1024 * 1024)) * 100) / 100,
+			sample: candidates.slice(0, 20).map((c) => c.filename),
 		};
 	}
 

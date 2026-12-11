@@ -20,11 +20,13 @@ import { InvitationsService } from '../invitations/invitations.service';
 import { InvitationScope } from '../invitations/invitation-scopes';
 import { Role } from '../auth/roles.decorator';
 import { PDFDocument } from 'pdf-lib';
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
 	getUploadsDir,
 	getInstituteUploadsDir,
+	getStructuredUploadsDir,
 } from '../../common/utils/paths.util';
 import { CloudStorageService } from '../../common/services/cloud-storage.service';
 
@@ -123,7 +125,7 @@ export class ActivityEvidencesService {
 
 		const isStaff =
 			actor &&
-			[Role.Admin, Role.Director, Role.Coordinator, Role.Teacher].includes(
+			[Role.SuperAdmin, Role.Admin, Role.Director, Role.Coordinator, Role.Teacher].includes(
 				actor.rol as Role,
 			);
 
@@ -224,6 +226,14 @@ export class ActivityEvidencesService {
 		}
 
 		try {
+			const activityRow = await this.activityRepository.findOne({
+				where: { id: activityId },
+				relations: ['lesson'],
+			});
+			const activityYear = Number(
+				activityRow?.lesson?.year || new Date().getFullYear(),
+			);
+
 			// Si es un anexo único y NO es una imagen (ej. Word, Excel, PowerPoint, ZIP, o PDF individual)
 			// se preserva en su formato nativo original sin convertir ni forzar a PDF
 			const firstFile = files[0];
@@ -250,23 +260,31 @@ export class ActivityEvidencesService {
 					}
 				}
 
+				const shortHash = createHash('sha256')
+					.update(fileBuffer)
+					.digest('hex')
+					.slice(0, 8);
 				const finalFilename =
 					studentIds.length > 1
-						? `evidencia_${activityId}_shared_${Date.now()}${firstExt}`
-						: `evidencia_${activityId}_${studentIds[0]}_${Date.now()}${firstExt}`;
-				const instDir = getInstituteUploadsDir(instituteId);
-				const finalFilePath = path.join(instDir, finalFilename);
+						? `act${activityId}_shared_${Date.now()}_${shortHash}${firstExt}`
+						: `act${activityId}_stu${studentIds[0]}_${Date.now()}_${shortHash}${firstExt}`;
+				const relPath = `inst_${instituteId}/${activityYear}/evidences/${finalFilename}`;
 				if (this.cloudStorage?.isGcsEnabled()) {
 					await this.cloudStorage.uploadBuffer(
-						`inst_${instituteId}/${finalFilename}`,
+						relPath,
 						fileBuffer,
 						firstFile.mimetype || 'application/octet-stream',
 					);
 				} else {
-					fs.writeFileSync(finalFilePath, fileBuffer);
+					const targetDir = getStructuredUploadsDir({
+						instituteId,
+						year: activityYear,
+						moduleName: 'evidences',
+					});
+					fs.writeFileSync(path.join(targetDir, finalFilename), fileBuffer);
 				}
 
-				const relativeUrl = `files/uploads/inst_${instituteId}/${finalFilename}`;
+				const relativeUrl = `files/uploads/${relPath}`;
 				const savedEvidences: ActivityEvidence[] = [];
 
 				for (const sId of studentIds) {
@@ -387,23 +405,32 @@ export class ActivityEvidencesService {
 			}
 
 			const pdfBytes = await mergedPdf.save();
+			const pdfBuffer = Buffer.from(pdfBytes);
+			const shortHash = createHash('sha256')
+				.update(pdfBuffer)
+				.digest('hex')
+				.slice(0, 8);
 			const finalFilename =
 				studentIds.length > 1
-					? `evidencia_${activityId}_shared_${Date.now()}.pdf`
-					: `evidencia_${activityId}_${studentIds[0]}_${Date.now()}.pdf`;
-			const instDir = getInstituteUploadsDir(instituteId);
-			const finalFilePath = path.join(instDir, finalFilename);
+					? `act${activityId}_shared_${Date.now()}_${shortHash}.pdf`
+					: `act${activityId}_stu${studentIds[0]}_${Date.now()}_${shortHash}.pdf`;
+			const relPath = `inst_${instituteId}/${activityYear}/evidences/${finalFilename}`;
 			if (this.cloudStorage?.isGcsEnabled()) {
 				await this.cloudStorage.uploadBuffer(
-					`inst_${instituteId}/${finalFilename}`,
-					Buffer.from(pdfBytes),
+					relPath,
+					pdfBuffer,
 					'application/pdf',
 				);
 			} else {
-				fs.writeFileSync(finalFilePath, Buffer.from(pdfBytes));
+				const targetDir = getStructuredUploadsDir({
+					instituteId,
+					year: activityYear,
+					moduleName: 'evidences',
+				});
+				fs.writeFileSync(path.join(targetDir, finalFilename), pdfBuffer);
 			}
 
-			const relativeUrl = `files/uploads/inst_${instituteId}/${finalFilename}`;
+			const relativeUrl = `files/uploads/${relPath}`;
 			const savedEvidences: ActivityEvidence[] = [];
 
 			for (const sId of studentIds) {
@@ -579,7 +606,7 @@ export class ActivityEvidencesService {
 
 		const isStaff =
 			actor &&
-			[Role.Admin, Role.Director, Role.Coordinator, Role.Teacher].includes(
+			[Role.SuperAdmin, Role.Admin, Role.Director, Role.Coordinator, Role.Teacher].includes(
 				actor.rol as Role,
 			);
 
@@ -750,7 +777,7 @@ export class ActivityEvidencesService {
 
 		const isStaff =
 			actor &&
-			[Role.Admin, Role.Director, Role.Coordinator, Role.Teacher].includes(
+			[Role.SuperAdmin, Role.Admin, Role.Director, Role.Coordinator, Role.Teacher].includes(
 				actor.rol as Role,
 			);
 

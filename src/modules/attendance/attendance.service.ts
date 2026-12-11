@@ -20,6 +20,7 @@ import {
 import { Course } from '../courses/course.entity';
 import { Lesson } from '../lessons/lesson.entity';
 import { User } from '../users/user.entity';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { PeriodReportsService } from '../period-reports/period-reports.service';
 
@@ -131,7 +132,7 @@ export class AttendanceService {
 			const lessonInstituteId =
 				lesson.period?.institute?.id ?? course.institute?.id;
 			if (
-				user?.rol !== Role.Admin &&
+				!isGlobalAdmin(user) &&
 				user?.institute?.id &&
 				lessonInstituteId &&
 				user.institute.id !== lessonInstituteId
@@ -304,7 +305,7 @@ export class AttendanceService {
 			throw new NotFoundException('Curso no encontrado');
 		}
 		if (
-			user?.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user?.institute?.id !== course.institute?.id
 		) {
 			throw new ForbiddenException('No autorizado para este curso');
@@ -382,7 +383,7 @@ export class AttendanceService {
 			throw new NotFoundException('Curso no encontrado');
 		}
 		if (
-			user?.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user?.institute?.id !== course.institute?.id
 		) {
 			throw new ForbiddenException('No autorizado para este curso');

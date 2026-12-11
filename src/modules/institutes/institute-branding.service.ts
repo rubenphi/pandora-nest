@@ -9,6 +9,7 @@ import { Repository } from 'typeorm';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'fs';
 import { basename, join } from 'path';
 import { FilesService } from '../files/files.service';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { User } from '../users/user.entity';
 import { BrandingAudit } from './branding-audit.entity';
@@ -78,9 +79,9 @@ export class InstituteBrandingService {
 
     if (!user) throw new ForbiddenException('Authentication required');
 
-    if (user.rol === Role.Admin) return institute;
+    if (isGlobalAdmin(user)) return institute;
 
-    if (user.institute?.id !== instituteId) {
+    if (Number(user.institute?.id) !== Number(instituteId)) {
       throw new ForbiddenException(
         'You are not allowed to access this institute branding',
       );
@@ -93,12 +94,16 @@ export class InstituteBrandingService {
     return institute;
   }
 
-  private directorio(instituteId: number): string {
+  private directorioLegacy(instituteId: number): string {
     return join(this.filesService.getUploadDir(), 'branding', String(instituteId));
   }
 
+  private directorio(instituteId: number): string {
+    return join(this.filesService.getUploadDir(), `inst_${instituteId}`, 'branding');
+  }
+
   private rutaRelativa(instituteId: number, nombre: string): string {
-    return `uploads/branding/${instituteId}/${nombre}`;
+    return `uploads/inst_${instituteId}/branding/${nombre}`;
   }
 
   privateExtension(tipoMime: string): string {
@@ -125,7 +130,10 @@ export class InstituteBrandingService {
 
   private dataUrl(instituteId: number, nombre: string | null | undefined): string | null {
     if (!nombre) return null;
-    const ruta = join(this.directorio(instituteId), basename(nombre));
+    const base = basename(nombre);
+    const nuevaRuta = join(this.directorio(instituteId), base);
+    const legacyRuta = join(this.directorioLegacy(instituteId), base);
+    const ruta = existsSync(nuevaRuta) ? nuevaRuta : legacyRuta;
     if (!existsSync(ruta)) return null;
     const mime = ruta.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
     return `data:${mime};base64,${readFileSync(ruta).toString('base64')}`;

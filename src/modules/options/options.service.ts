@@ -13,6 +13,7 @@ import { Question } from '../questions/question.entity';
 import { Answer } from '../answers/answer.entity';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { ApiBody } from '@nestjs/swagger';
 
@@ -133,7 +134,7 @@ export class OptionsService {
 			});
 
 		if (
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user.institute.id !== question.institute.id
 		) {
 			throw new ForbiddenException('You are not allowed to create this option');
@@ -203,7 +204,7 @@ export class OptionsService {
 			});
 
 		if (
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user.institute.id !== question.institute.id
 		) {
 			throw new ForbiddenException('You are not allowed to update this option');
@@ -237,7 +238,7 @@ export class OptionsService {
 			);
 		}
 		if (
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user.institute.id !== option.question.institute.id
 		) {
 			throw new ForbiddenException('You are not allowed to delete this option');

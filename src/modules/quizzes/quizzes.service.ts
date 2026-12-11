@@ -20,6 +20,7 @@ import {
 
 import { Quiz } from './quiz.entity';
 import { QuizScan } from './quiz-scan.entity';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { FilesService } from '../files/files.service';
 import {
 	CreateQuizDto,
@@ -277,7 +278,7 @@ export class QuizzesService {
 		await this.courseAccessService.assertQuizAccess(id, user);
 
 		const isStaff =
-			user.rol === Role.Admin ||
+			isGlobalAdmin(user) ||
 			user.rol === Role.Teacher ||
 			user.rol === Role.Director ||
 			user.rol === Role.Coordinator;
@@ -322,7 +323,7 @@ export class QuizzesService {
 		await this.courseAccessService.assertQuizAccess(id, user);
 
 		const isStaff =
-			user.rol === Role.Admin ||
+			isGlobalAdmin(user) ||
 			user.rol === Role.Teacher ||
 			user.rol === Role.Director ||
 			user.rol === Role.Coordinator;
@@ -549,7 +550,7 @@ export class QuizzesService {
 		await this.courseAccessService.assertQuizAccess(id, user);
 
 		const isStaff =
-			user.rol === Role.Admin ||
+			isGlobalAdmin(user) ||
 			user.rol === Role.Teacher ||
 			user.rol === Role.Director ||
 			user.rol === Role.Coordinator;
@@ -661,6 +662,10 @@ export class QuizzesService {
 				studentCode: data.studentCode,
 				studentId: data.userId,
 				section,
+			},
+			{
+				instituteId: data.instituteId || quiz.institute?.id || 1,
+				year: (quiz as any)?.lesson?.year || undefined,
 			},
 		);
 

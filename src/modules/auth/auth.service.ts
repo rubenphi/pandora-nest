@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+	BadRequestException,
+	ForbiddenException,
+	Injectable,
+	Logger,
+	NotFoundException,
+} from '@nestjs/common';
 import { UsersService } from 'src/modules/users/users.service';
 import { User } from '../users/user.entity';
 import { compare } from 'bcryptjs';
@@ -165,6 +171,67 @@ export class AuthService {
 			...(restoredFromCloud ? { restoredFromCloud: true } : {}),
 			...(cloudAccessToken ? { cloudAccessToken } : {}),
 			accessToken: this.jwtservice.sign(payload),
+		};
+	}
+
+	async switchInstitute(actor: User, targetInstituteId?: number | null) {
+		if (actor?.rol !== Role.SuperAdmin) {
+			throw new ForbiddenException(
+				'Solo un SuperAdmin puede cambiar de contexto institucional',
+			);
+		}
+		const freshUser = await this.userService.getUser(actor.id);
+		const homeInstituteId = freshUser?.institute?.id
+			? Number(freshUser.institute.id)
+			: null;
+
+		const resolvedId =
+			targetInstituteId !== undefined &&
+			targetInstituteId !== null &&
+			Number(targetInstituteId) > 0
+				? Number(targetInstituteId)
+				: homeInstituteId;
+
+		if (!resolvedId) {
+			throw new BadRequestException(
+				'No se pudo determinar la institución destino',
+			);
+		}
+
+		const instRepo = this.dataSource.getRepository(Institute);
+		const courseRepo = this.dataSource.getRepository(Course);
+
+		const targetInstitute = await instRepo.findOne({
+			where: { id: resolvedId },
+		});
+		if (!targetInstitute) {
+			throw new NotFoundException('La institución seleccionada no existe');
+		}
+
+		const payload: Payload =
+			homeInstituteId && resolvedId === homeInstituteId
+				? { sub: freshUser.id }
+				: { sub: freshUser.id, instituteId: resolvedId };
+
+		const courses = await courseRepo.find({
+			where: { institute: { id: resolvedId }, exist: true },
+			relations: ['courseAreas', 'courseAreas.area'],
+		});
+
+		return {
+			accessToken: this.jwtservice.sign(payload),
+			institute: {
+				id: targetInstitute.id,
+				name: targetInstitute.name,
+				nameOrder: targetInstitute.nameOrder,
+				exist: targetInstitute.exist,
+			},
+			courses: courses.map((c) => ({
+				id: c.id,
+				name: c.name,
+				courseAreas: c.courseAreas || [],
+			})),
+			isDefaultInstitute: Boolean(homeInstituteId && resolvedId === homeInstituteId),
 		};
 	}
 

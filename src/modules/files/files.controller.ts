@@ -13,16 +13,18 @@ import {
 	Delete,
 	HttpStatus,
 	Body,
+	Query,
+	Req,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { createReadStream, existsSync } from 'fs';
-import { join, extname } from 'path';
+import { join, extname, basename, normalize } from 'path';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { Auth, User } from 'src/common/decorators';
 import { Role, Roles } from '../auth/roles.decorator';
 import { User as UserEntity } from '../users/user.entity';
 import { FilesService } from './files.service';
-import { Response } from 'express';
+import { Request, Response } from 'express';
 
 @ApiTags('Files Routes')
 @Controller('files')
@@ -53,8 +55,12 @@ export class FilesController {
 	async uploadFile(
 		@UploadedFile() file: Express.Multer.File,
 		@User() user: UserEntity,
+		@Query('module') queryModule?: string,
+		@Body('module') bodyModule?: string,
 	) {
-		return this.filesService.processUploadedFile(file, user?.institute?.id);
+		return this.filesService.processUploadedFile(file, user?.institute?.id, {
+			module: bodyModule || queryModule,
+		});
 	}
 
 	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
@@ -70,15 +76,19 @@ export class FilesController {
 	async uploadFiles(
 		@UploadedFiles() files: Express.Multer.File[],
 		@User() user: UserEntity,
+		@Query('module') queryModule?: string,
+		@Body('module') bodyModule?: string,
 	): Promise<{ originalname: string; filename: string; url: string; deduplicated: boolean }[]> {
 		if (!files || files.length === 0) {
 			throw new BadRequestException('Debe enviar al menos un archivo.');
 		}
+		const targetModule = bodyModule || queryModule;
 		const results: { originalname: string; filename: string; url: string; deduplicated: boolean }[] = [];
 		for (const file of files) {
 			const processed = await this.filesService.processUploadedFile(
 				file,
 				user?.institute?.id,
+				{ module: targetModule },
 			);
 			results.push({
 				originalname: file.originalname,
@@ -97,10 +107,13 @@ export class FilesController {
 	@UseInterceptors(FileInterceptor('file'))
 	async uploadTestScan(
 		@Param('quizId') quizId: string,
+		@User() user: UserEntity,
 		@UploadedFile() file?: Express.Multer.File,
 		@Body() body?: any,
 	) {
-		return this.filesService.saveTestScan(quizId, file, body);
+		return this.filesService.saveTestScan(quizId, file, body, {
+			instituteId: user?.institute?.id,
+		});
 	}
 
 	@Get('uploads/test/:quizId/:name')
@@ -111,8 +124,16 @@ export class FilesController {
 	): Promise<StreamableFile> {
 		const safeQuiz = String(quizId || '').replace(/[/\\]/g, '');
 		const safeName = String(name || '').replace(/[/\\]/g, '');
-		await this.filesService.ensureLocalFileOnDemand(`test/${safeQuiz}/${safeName}`);
-		return this.filesService.getTestScanStream(quizId, name, res);
+		try {
+			await this.filesService.ensureLocalFileOnDemand(`test/${safeQuiz}/${safeName}`);
+			return this.filesService.getTestScanStream(quizId, name, res);
+		} catch (err) {
+			const manifestRel = await this.filesService.findManifestRelativePathByFilename(safeName);
+			if (manifestRel) {
+				return this.streamRelativePath(manifestRel, res);
+			}
+			throw err;
+		}
 	}
 
 	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
@@ -121,6 +142,7 @@ export class FilesController {
 	@ApiOperation({ summary: 'Upload background image for an OMR template' })
 	@UseInterceptors(FileInterceptor('file'))
 	async uploadOmrTemplateBackground(
+		@User() user: UserEntity,
 		@UploadedFile() file?: Express.Multer.File,
 		@Body() body?: any,
 	) {
@@ -130,6 +152,7 @@ export class FilesController {
 				identifier,
 				file.buffer,
 				file.originalname,
+				user?.institute?.id,
 			);
 		}
 		if (body?.image || body?.base64) {
@@ -137,6 +160,7 @@ export class FilesController {
 				identifier,
 				body.image || body.base64,
 				body?.originalName,
+				user?.institute?.id,
 			);
 		}
 		throw new BadRequestException(
@@ -150,8 +174,16 @@ export class FilesController {
 		@Res({ passthrough: true }) res: Response,
 	): Promise<StreamableFile> {
 		const safeName = String(name || '').replace(/[/\\]/g, '');
-		await this.filesService.ensureLocalFileOnDemand(`OMR/templates/${safeName}`);
-		return this.filesService.getOmrTemplateStream(name, res);
+		try {
+			await this.filesService.ensureLocalFileOnDemand(`OMR/templates/${safeName}`);
+			return this.filesService.getOmrTemplateStream(name, res);
+		} catch (err) {
+			const manifestRel = await this.filesService.findManifestRelativePathByFilename(safeName);
+			if (manifestRel) {
+				return this.streamRelativePath(manifestRel, res);
+			}
+			throw err;
+		}
 	}
 
 	@Get('uploads/surveys/:id/:name')
@@ -162,50 +194,157 @@ export class FilesController {
 	): Promise<StreamableFile> {
 		const safeId = String(id || '').replace(/[/\\]/g, '');
 		const safeName = String(name || '').replace(/[/\\]/g, '');
-		await this.filesService.ensureLocalFileOnDemand(`surveys/${safeId}/${safeName}`);
-		return this.filesService.getSurveyScanStream(id, name, res);
+		try {
+			await this.filesService.ensureLocalFileOnDemand(`surveys/${safeId}/${safeName}`);
+			return this.filesService.getSurveyScanStream(id, name, res);
+		} catch (err) {
+			const manifestRel = await this.filesService.findManifestRelativePathByFilename(safeName);
+			if (manifestRel) {
+				return this.streamRelativePath(manifestRel, res);
+			}
+			throw err;
+		}
 	}
 
-	@Get('uploads/inst_:instituteId/:name')
-	async getInstituteFile(
-		@Param('instituteId') instituteId: string,
-		@Param('name') name: string,
-		@Res({ passthrough: true }) res: Response,
-	): Promise<StreamableFile> {
-		const safeInst = Number(instituteId);
-		if (Number.isNaN(safeInst)) {
-			throw new NotFoundException('Institución inválida');
+	private resolveContentHeaders(filename: string): {
+		contentType: string;
+		contentDisposition: string;
+	} {
+		const fileExtension = extname(filename).toLowerCase();
+		let contentType = 'application/octet-stream';
+		let contentDisposition = 'attachment';
+
+		switch (fileExtension) {
+			case '.pdf':
+				contentType = 'application/pdf';
+				contentDisposition = 'inline';
+				break;
+			case '.jpg':
+			case '.jpeg':
+				contentType = 'image/jpeg';
+				contentDisposition = 'inline';
+				break;
+			case '.png':
+				contentType = 'image/png';
+				contentDisposition = 'inline';
+				break;
+			case '.gif':
+				contentType = 'image/gif';
+				contentDisposition = 'inline';
+				break;
+			case '.webp':
+				contentType = 'image/webp';
+				contentDisposition = 'inline';
+				break;
+			case '.mp4':
+				contentType = 'video/mp4';
+				contentDisposition = 'inline';
+				break;
+			case '.webm':
+				contentType = 'video/webm';
+				contentDisposition = 'inline';
+				break;
+			case '.mp3':
+				contentType = 'audio/mpeg';
+				contentDisposition = 'inline';
+				break;
+			case '.wav':
+				contentType = 'audio/wav';
+				contentDisposition = 'inline';
+				break;
+			case '.docx':
+				contentType =
+					'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+				break;
+			case '.doc':
+				contentType = 'application/msword';
+				break;
+			case '.xlsx':
+				contentType =
+					'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+				break;
+			case '.xls':
+				contentType = 'application/vnd.ms-excel';
+				break;
+			case '.pptx':
+				contentType =
+					'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+				break;
+			case '.ppt':
+				contentType = 'application/vnd.ms-powerpoint';
+				break;
+			case '.zip':
+				contentType = 'application/zip';
+				break;
+			case '.rar':
+				contentType = 'application/x-rar-compressed';
+				break;
+			case '.txt':
+				contentType = 'text/plain';
+				contentDisposition = 'inline';
+				break;
 		}
-		const safeName = name.replace(/[/\\]/g, '');
-		const relPath = `inst_${safeInst}/${safeName}`;
-		const filePath = join(this.filesService.getUploadDir(), relPath);
+		return { contentType, contentDisposition };
+	}
+
+	private async streamRelativePath(
+		relPath: string,
+		res: Response,
+	): Promise<StreamableFile> {
+		const cleanRel = normalize(relPath || '')
+			.replace(/^(\.\.(\/|\\|$))+/, '')
+			.replace(/\\/g, '/')
+			.replace(/^\/+/, '');
+		if (!cleanRel) {
+			throw new NotFoundException('Archivo no encontrado');
+		}
+		const filePath = join(this.filesService.getUploadDir(), cleanRel);
 		let existsLocally = existsSync(filePath);
 		const existsRemotely =
-			!existsLocally && (await this.filesService.existsInStorage(relPath));
+			!existsLocally && (await this.filesService.existsInStorage(cleanRel));
 
 		if (!existsLocally && !existsRemotely) {
-			existsLocally = await this.filesService.ensureLocalFileOnDemand(relPath);
+			existsLocally = await this.filesService.ensureLocalFileOnDemand(cleanRel);
 		}
 
 		if (!existsLocally && !existsRemotely) {
-			throw new NotFoundException(`The file ${name} does not exist`);
+			throw new NotFoundException(`The file ${basename(cleanRel)} does not exist`);
 		}
-		const fileExtension = extname(safeName).toLowerCase();
-		const isPdf = fileExtension === '.pdf';
-		const isImg = ['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(fileExtension);
+
+		const safeName = basename(cleanRel);
+		const { contentType, contentDisposition } =
+			this.resolveContentHeaders(safeName);
 		res.set({
-			'Content-Type': isPdf
-				? 'application/pdf'
-				: isImg
-					? `image/${fileExtension.replace('.', '') === 'jpg' ? 'jpeg' : fileExtension.replace('.', '')}`
-					: 'application/octet-stream',
-			'Content-Disposition': `${isPdf || isImg ? 'inline' : 'attachment'}; filename="${safeName}"`,
+			'Content-Type': contentType,
+			'Content-Disposition': `${contentDisposition}; filename="${safeName}"`,
 		});
 		return new StreamableFile(
 			existsLocally
 				? createReadStream(filePath)
-				: this.filesService.getStorageReadStream(relPath),
+				: this.filesService.getStorageReadStream(cleanRel),
 		);
+	}
+
+	@Get('uploads/inst_:instituteId/*')
+	async getInstituteWildcardFile(
+		@Param('instituteId') instituteId: string,
+		@Req() req: Request,
+		@Res({ passthrough: true }) res: Response,
+	): Promise<StreamableFile> {
+		const safeInst = Number(instituteId);
+		if (Number.isNaN(safeInst) || safeInst <= 0) {
+			throw new NotFoundException('Institución inválida');
+		}
+		const rawSubPath = String((req.params as any)?.[0] || '').trim();
+		const cleanSubPath = normalize(rawSubPath)
+			.replace(/^(\.\.(\/|\\|$))+/, '')
+			.replace(/\\/g, '/')
+			.replace(/^\/+/, '');
+		if (!cleanSubPath || cleanSubPath.includes('..')) {
+			throw new NotFoundException('Ruta de archivo inválida');
+		}
+		const relPath = `inst_${safeInst}/${cleanSubPath}`;
+		return this.streamRelativePath(relPath, res);
 	}
 
 	@Get('uploads/:name')
@@ -214,9 +353,22 @@ export class FilesController {
 		@Res({ passthrough: true }) res: Response,
 	): Promise<StreamableFile> {
 		const safeName = String(name || '').replace(/[/\\]/g, '');
-		const filePath = join(this.filesService.getUploadDir(), safeName);
+		let filePath = join(this.filesService.getUploadDir(), safeName);
+		if (!existsSync(filePath)) {
+			const inst1Path = join(this.filesService.getUploadDir(), 'inst_1', safeName);
+			if (existsSync(inst1Path)) {
+				filePath = inst1Path;
+			}
+		}
 		if (!existsSync(filePath)) {
 			await this.filesService.ensureLocalFileOnDemand(safeName);
+		}
+		if (!existsSync(filePath)) {
+			const manifestRel =
+				await this.filesService.findManifestRelativePathByFilename(safeName);
+			if (manifestRel) {
+				return this.streamRelativePath(manifestRel, res);
+			}
 		}
 		if (existsSync(filePath)) {
 			const fileExtension = extname(name).toLowerCase();

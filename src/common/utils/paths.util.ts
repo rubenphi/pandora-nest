@@ -173,6 +173,35 @@ export function getInstituteUploadsDir(instituteId?: number | null): string {
 }
 
 /**
+ * Directorio estructurado dentro de una institución:
+ * - Recurso transversal: uploads/inst_<instituteId>/<moduleName>/
+ * - Recurso anual: uploads/inst_<instituteId>/<year>/<moduleName>/
+ */
+export function getStructuredUploadsDir(params: {
+	instituteId?: number | null;
+	moduleName?: string | null;
+	year?: number | null;
+}): string {
+	const instDir = getInstituteUploadsDir(params.instituteId);
+	const parts: string[] = [];
+	if (params.year && Number.isInteger(Number(params.year))) {
+		parts.push(String(Number(params.year)));
+	}
+	if (params.moduleName) {
+		const safeMod = String(params.moduleName).replace(/[^a-zA-Z0-9_-]/g, '');
+		if (safeMod) parts.push(safeMod);
+	}
+	if (parts.length === 0) {
+		return instDir;
+	}
+	const targetDir = join(instDir, ...parts);
+	if (!existsSync(targetDir)) {
+		mkdirSync(targetDir, { recursive: true });
+	}
+	return targetDir;
+}
+
+/**
  * Directorio del frontend web estático (para servir a otros dispositivos vía navegador).
  */
 export function getWwwDir(): string | null {

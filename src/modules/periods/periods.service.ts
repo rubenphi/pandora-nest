@@ -11,6 +11,7 @@ import { Lesson } from '../lessons/lesson.entity';
 import { CreatePeriodDto, UpdatePeriodDto, QueryPeriodDto } from './dto';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 
 @Injectable()
@@ -27,7 +28,7 @@ export class PeriodsService {
 			const where: any = {
 				institute: {
 					id:
-						user.rol == Role.Admin
+						isGlobalAdmin(user)
 							? queryPeriod.instituteId
 							: user.institute.id,
 				},
@@ -51,13 +52,13 @@ export class PeriodsService {
 			.catch(() => {
 				throw new NotFoundException('Period not found');
 			});
-		if (user.institute.id !== period.institute.id)
+		if (!isGlobalAdmin(user) && Number(user.institute?.id) !== Number(period.institute?.id))
 			throw new ForbiddenException('You are not allowed to see this period');
 
 		return period;
 	}
 	async createPeriod(periodDto: CreatePeriodDto, user: User): Promise<Period> {
-		if (user.institute.id !== periodDto.instituteId)
+		if (!isGlobalAdmin(user) && Number(user.institute?.id) !== Number(periodDto.instituteId))
 			throw new ForbiddenException(
 				'You are not allowed to create a period for this institute',
 			);
@@ -81,7 +82,7 @@ export class PeriodsService {
 		periodDto: UpdatePeriodDto,
 		user: User,
 	): Promise<Period> {
-		if (user.institute.id !== periodDto.instituteId)
+		if (!isGlobalAdmin(user) && Number(user.institute?.id) !== Number(periodDto.instituteId))
 			throw new ForbiddenException('You are not allowed to update this period');
 		const institute: Institute = await this.instituteRepository
 			.findOneOrFail({
@@ -127,7 +128,7 @@ export class PeriodsService {
 				throw new NotFoundException('Period not found');
 			});
 
-		if (user.institute.id !== period.institute.id)
+		if (!isGlobalAdmin(user) && Number(user.institute?.id) !== Number(period.institute?.id))
 			throw new ForbiddenException('You are not allowed to see this period');
 
 		return period.lessons;

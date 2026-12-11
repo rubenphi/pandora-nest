@@ -163,10 +163,15 @@ export class SurveysService {
 		if (imageUrl && imageUrl.startsWith('data:image/')) {
 			try {
 				const scope = dto.sessionId || dto.templateId || 'general';
-				const saved = this.filesService.saveSurveyScan(
+				const instId = (template as any)?.institute?.id || (template as any)?.instituteId || 1;
+				const year = session?.createdAt
+					? new Date(session.createdAt).getFullYear()
+					: new Date().getFullYear();
+				const saved = await this.filesService.saveSurveyScan(
 					scope,
 					imageUrl,
 					dto.code,
+					{ instituteId: instId, year },
 				);
 				imageUrl = saved.url;
 			} catch (e) {

@@ -15,6 +15,7 @@ import { Group } from '../groups/group.entity';
 import { Quiz } from '../quizzes/quiz.entity';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { CourseAccessService } from 'src/common/authorization/course-access.service';
 
@@ -77,7 +78,7 @@ export class AnswersService {
 					exist: queryAnswer.exist,
 					institute: {
 						id:
-							user.rol == Role.Admin
+							isGlobalAdmin(user)
 								? queryAnswer.instituteId
 								: user.institute.id,
 					},
@@ -132,7 +133,7 @@ export class AnswersService {
 		const quizInstituteId = this.getQuizInstituteId(quiz);
 		if (
 			quizInstituteId !== null &&
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user.institute.id !== quizInstituteId
 		) {
 			throw new ForbiddenException('You are not allowed to create this answer');
@@ -283,7 +284,7 @@ export class AnswersService {
 			const quizInstituteId = this.getQuizInstituteId(quiz);
 			if (
 				quizInstituteId !== null &&
-				user.rol !== Role.Admin &&
+				!isGlobalAdmin(user) &&
 				user.institute.id !== quizInstituteId
 			) {
 				throw new ForbiddenException(
@@ -449,7 +450,7 @@ async updateAnswer(
     user: User,
 ): Promise<Answer> {
     if (
-        user.rol !== Role.Admin &&
+        !isGlobalAdmin(user) &&
         user.institute.id !== answerDto.instituteId
     ) {
         throw new ForbiddenException('You are not allowed to update this answer');
@@ -565,7 +566,7 @@ async updateAnswer(
 				);
 			});
 
-		if (user.rol !== Role.Admin && user.institute.id !== answer.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== answer.institute.id) {
 			throw new ForbiddenException('You are not allowed to delete this answer');
 		}
 
@@ -582,7 +583,7 @@ async updateAnswer(
 				throw new NotFoundException('Question not found');
 			});
 
-		if (user.rol !== Role.Admin && user.institute.id !== question.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== question.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to delete answers for this question',
 			);
@@ -616,7 +617,7 @@ async updateAnswer(
 				throw new NotFoundException('Answer not found');
 			});
 
-		if (user.rol !== Role.Admin && user.institute.id !== answer.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== answer.institute.id) {
 			throw new ForbiddenException('You are not allowed to update this answer');
 		}
 

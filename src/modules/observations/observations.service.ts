@@ -25,12 +25,18 @@ import { InvitationsService } from '../invitations/invitations.service';
 import { InvitationScope } from '../invitations/invitation-scopes';
 
 const STAFF_ROLES: string[] = [
+	Role.SuperAdmin,
 	Role.Admin,
 	Role.Director,
 	Role.Coordinator,
 	Role.Teacher,
 ];
-const MANAGER_ROLES: string[] = [Role.Admin, Role.Director, Role.Coordinator];
+const MANAGER_ROLES: string[] = [
+	Role.SuperAdmin,
+	Role.Admin,
+	Role.Director,
+	Role.Coordinator,
+];
 const STUDENT_ROLES: string[] = [Role.Student, Role.User];
 
 @Injectable()

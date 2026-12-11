@@ -20,6 +20,7 @@ import { User } from 'src/modules/users/user.entity';
 import { Activity } from 'src/modules/activities/activity.entity';
 import { Criterion } from 'src/modules/criteria/criterion.entity';
 import { Institute } from 'src/modules/institutes/institute.entity';
+import { isGlobalAdmin } from 'src/common/utils/tenant.util';
 import { Role } from 'src/modules/auth/roles.decorator';
 import { StudentCriterionPermission } from './student-criterion-permission.entity';
 import { Group } from '../groups/group.entity';
@@ -265,7 +266,7 @@ export class StudentCriterionScoresService {
 			}
 		}
 
-		if (user.rol !== Role.Admin && score.institute.id !== user.institute.id) {
+		if (!isGlobalAdmin(user) && score.institute.id !== user.institute.id) {
 			throw new ForbiddenException(
 				`You are not authorized to view scores from other institutes.`,
 			);
@@ -340,7 +341,7 @@ export class StudentCriterionScoresService {
 			);
 		}
 
-		if (user.rol !== Role.Admin && score.institute.id !== user.institute.id) {
+		if (!isGlobalAdmin(user) && score.institute.id !== user.institute.id) {
 			throw new ForbiddenException(
 				`You are not authorized to update scores from other institutes.`,
 			);
@@ -424,13 +425,13 @@ export class StudentCriterionScoresService {
 		}
 
 		// Only Admin can delete scores
-		if (user.rol !== Role.Admin) {
+		if (!isGlobalAdmin(user)) {
 			throw new UnauthorizedException(
 				`You are not authorized to delete this score.`,
 			);
 		}
 
-		if (user.rol !== Role.Admin && score.institute.id !== user.institute.id) {
+		if (!isGlobalAdmin(user) && score.institute.id !== user.institute.id) {
 			throw new ForbiddenException(
 				`You are not authorized to delete scores from other institutes.`,
 			);

@@ -16,6 +16,7 @@ import { ConsumeInvitationDto } from './dto/consume-invitation.dto';
 import { ValidateFixedOrderDto } from './dto/validate-fixed-order.dto';
 import { User } from '../users/user.entity';
 import { Institute } from '../institutes/institute.entity';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { Invitation } from './invitation.entity';
 import { InvitationAudit } from './invitation-audit.entity';
@@ -27,7 +28,7 @@ import {
 	validityHoursFor,
 } from './invitation-scopes';
 
-const AUDIT_ROLES = [Role.Admin, Role.Director, Role.Coordinator];
+const AUDIT_ROLES = [Role.SuperAdmin, Role.Admin, Role.Director, Role.Coordinator];
 
 @Injectable()
 export class InvitationsService {
@@ -59,7 +60,7 @@ export class InvitationsService {
 		const userInstituteId = Number(user.institute?.id);
 		const requestedInstituteId = Number(createInvitationDto.instituteId);
 		if (
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			(!Number.isFinite(userInstituteId) || userInstituteId !== requestedInstituteId)
 		) {
 			throw new ForbiddenException(
@@ -128,13 +129,13 @@ export class InvitationsService {
 			.leftJoinAndSelect('invitation.institute', 'institute')
 			.leftJoinAndSelect('invitation.createdBy', 'createdBy');
 
-		if (user.rol !== Role.Admin) {
+		if (!isGlobalAdmin(user)) {
 			qb.andWhere('invitation.createdById = :ownerId', { ownerId: user.id });
 		} else if (query.userId) {
 			const target = await this.userRepository.findOne({
 				where: { id: Number(query.userId) },
 			});
-			if (!target || target.rol === Role.Admin) {
+			if (!target || isGlobalAdmin(target)) {
 				throw new ForbiddenException(
 					'Ese usuario no tiene códigos consultables',
 				);
@@ -261,7 +262,7 @@ export class InvitationsService {
 			targetId: saved.targetId,
 			result: 'ok',
 			detail:
-				user.rol === Role.Admin && saved.createdById !== user.id
+				isGlobalAdmin(user) && saved.createdById !== user.id
 					? 'Admin reactivando código ajeno'
 					: null,
 		});
@@ -281,7 +282,7 @@ export class InvitationsService {
 			targetId: invitation.targetId,
 			result: 'ok',
 			detail:
-				user.rol === Role.Admin && invitation.createdById !== user.id
+				isGlobalAdmin(user) && invitation.createdById !== user.id
 					? 'Admin eliminando código ajeno'
 					: null,
 		});
@@ -470,7 +471,7 @@ export class InvitationsService {
 
 	private assertCanManage(invitation: Invitation, user: User) {
 		if (
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			Number(invitation.createdById) !== Number(user.id)
 		) {
 			throw new ForbiddenException(

@@ -25,6 +25,7 @@ import { Option } from '../options/option.entity';
 import { Answer } from '../answers/answer.entity';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { ImportQuestionByTypeDto } from './dto/import-question-by-type.dto';
 import { numerosOrdinales, shuffleArray } from 'src/common/vars/vars';
@@ -298,7 +299,7 @@ export class QuestionsService {
 		await this.courseAccessService.assertQuestionAccess(id, user);
 
 		const isStaff =
-			user.rol === Role.Admin ||
+			isGlobalAdmin(user) ||
 			user.rol === Role.Teacher ||
 			user.rol === Role.Director ||
 			user.rol === Role.Coordinator;

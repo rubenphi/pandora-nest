@@ -20,6 +20,7 @@ import {
 	writeFileSync,
 	readFileSync,
 	unlinkSync,
+	renameSync,
 	createReadStream,
 	readdirSync,
 	statSync,
@@ -28,11 +29,18 @@ import { Response } from 'express';
 import {
 	getUploadsDir,
 	getInstituteUploadsDir,
+	getStructuredUploadsDir,
 	getDataDir,
 } from '../../common/utils/paths.util';
 
 const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB solo para videos
 const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v']);
+export type UploadModuleName = 'materials' | 'questions' | 'users';
+const ALLOWED_UPLOAD_MODULES = new Set<UploadModuleName>([
+	'materials',
+	'questions',
+	'users',
+]);
 
 @Injectable()
 export class FilesService {
@@ -193,23 +201,149 @@ export class FilesService {
 		}
 	}
 
+	public resolveUploadModule(moduleName?: string | null): UploadModuleName {
+		if (!moduleName || !String(moduleName).trim()) {
+			return 'materials';
+		}
+		const normalized = String(moduleName).trim().toLowerCase() as UploadModuleName;
+		if (!ALLOWED_UPLOAD_MODULES.has(normalized)) {
+			throw new BadRequestException(
+				'Módulo de carga inválido. Permitidos: materials, questions, users.',
+			);
+		}
+		return normalized;
+	}
+
+	public async findManifestRelativePathByFilename(
+		filename: string,
+		instituteId?: number | null,
+	): Promise<string | null> {
+		if (!this.dataSource || !filename) return null;
+		try {
+			const repo = this.dataSource.getRepository(SyncFileManifest);
+			const safeName = basename(filename);
+			const where = instituteId
+				? { filename: safeName, instituteId: Number(instituteId) }
+				: { filename: safeName };
+			const found = await repo.findOne({ where });
+			return found?.relativePath || null;
+		} catch (_) {
+			return null;
+		}
+	}
+
+	public async registerFileManifest(params: {
+		instituteId?: number | null;
+		sha256: string;
+		relativePath: string;
+		filename: string;
+		mimeType?: string | null;
+		size: number;
+		year?: number | null;
+		moduleName?: string | null;
+		entityName?: string | null;
+		entitySyncUuid?: string | null;
+	}): Promise<void> {
+		if (!this.dataSource) return;
+		try {
+			const repo = this.dataSource.getRepository(SyncFileManifest);
+			const existing = await repo.findOne({ where: { sha256: params.sha256 } });
+			if (existing) {
+				existing.relativePath = params.relativePath;
+				existing.filename = params.filename;
+				if (params.instituteId && !existing.instituteId) {
+					existing.instituteId = Number(params.instituteId);
+				}
+				if (params.year !== undefined && params.year !== null) {
+					existing.year = Number(params.year);
+				}
+				if (params.moduleName) {
+					existing.moduleName = params.moduleName;
+				}
+				if (params.entityName) {
+					existing.entityName = params.entityName;
+				}
+				if (params.entitySyncUuid) {
+					existing.entitySyncUuid = params.entitySyncUuid;
+				}
+				await repo.save(existing);
+				return;
+			}
+			await repo.save(
+				repo.create({
+					instituteId: params.instituteId ? Number(params.instituteId) : null,
+					sha256: params.sha256,
+					relativePath: params.relativePath,
+					filename: params.filename,
+					mimeType: params.mimeType || 'application/octet-stream',
+					size: params.size,
+					year: params.year ?? null,
+					moduleName: params.moduleName ?? null,
+					entityName: params.entityName ?? null,
+					entitySyncUuid: params.entitySyncUuid ?? null,
+					uploadedToTarget: false,
+				}),
+			);
+		} catch (_) {}
+	}
+
+	private async resolveQuizContext(
+		quizId: string,
+	): Promise<{ instituteId: number | null; year: number | null }> {
+		if (!this.dataSource || !quizId || Number.isNaN(Number(quizId))) {
+			return { instituteId: null, year: null };
+		}
+		try {
+			const rows: Array<{ instituteId?: number; year?: number }> =
+				await this.dataSource.query(
+					`SELECT q."instituteId" AS "instituteId", l."year" AS "year"
+					 FROM quizzes q
+					 LEFT JOIN lessons l ON l.id = q."lessonId"
+					 WHERE q.id = $1
+					 LIMIT 1`,
+					[Number(quizId)],
+				);
+			if (rows && rows[0]) {
+				return {
+					instituteId: rows[0].instituteId ? Number(rows[0].instituteId) : null,
+					year: rows[0].year ? Number(rows[0].year) : null,
+				};
+			}
+		} catch (_) {}
+		return { instituteId: null, year: null };
+	}
+
 	/**
 	 * Valida tamaño si es video y deduplica el archivo por sha256 usando sync_file_manifest,
-	 * aislado por institución (uploads/inst_<instituteId>/).
+	 * aislado por institución (uploads/inst_<instituteId>/<module>/).
 	 */
 	async processUploadedFile(
 		file: Express.Multer.File,
 		instituteId?: number | null,
+		options?: {
+			module?: string | null;
+			year?: number | null;
+			entityName?: string | null;
+			entitySyncUuid?: string | null;
+		},
 	): Promise<{ filename: string; url: string; deduplicated: boolean }> {
 		if (!file) {
 			throw new BadRequestException('Archivo no recibido.');
 		}
 		this.validateVideoSize(file);
 
-		const instId = instituteId ? Number(instituteId) : null;
-		const relPath = instId ? `inst_${instId}/${file.filename}` : file.filename;
-		const filePath = file.path || join(getInstituteUploadsDir(instId), file.filename);
-		if (!this.dataSource || !existsSync(filePath)) {
+		const targetModule = this.resolveUploadModule(options?.module);
+		const instId = instituteId ? Number(instituteId) : 1;
+		const relPath = `inst_${instId}/${targetModule}/${file.filename}`;
+		const sourcePath =
+			file.path || join(getInstituteUploadsDir(instId), file.filename);
+		const targetDir = getStructuredUploadsDir({
+			instituteId: instId,
+			moduleName: targetModule,
+		});
+		const targetPath = join(targetDir, file.filename);
+
+		if (!existsSync(sourcePath) && !file.buffer) {
 			return {
 				filename: file.filename,
 				url: `files/uploads/${relPath}`,
@@ -218,27 +352,31 @@ export class FilesService {
 		}
 
 		try {
-			const buf = readFileSync(filePath);
+			const buf = file.buffer || readFileSync(sourcePath);
 			const sha256 = createHash('sha256').update(buf).digest('hex');
-			const manifestRepo = this.dataSource.getRepository(SyncFileManifest);
 
-			const existing = await manifestRepo.findOne({
-				where: instId ? { sha256, instituteId: instId } : { sha256 },
-			});
-			if (existing && existing.relativePath) {
-				const existingExists = this.cloudStorage
-					? await this.cloudStorage.exists(existing.relativePath)
-					: existsSync(join(this.getUploadDir(), existing.relativePath));
-				if (existingExists && existing.relativePath !== relPath) {
-					try {
-						unlinkSync(filePath);
-					} catch (_) {}
-					const existingName = basename(existing.relativePath);
-					return {
-						filename: existingName,
-						url: `files/uploads/${existing.relativePath.replace(/\\/g, '/')}`,
-						deduplicated: true,
-					};
+			if (this.dataSource) {
+				const manifestRepo = this.dataSource.getRepository(SyncFileManifest);
+				const existing = await manifestRepo.findOne({
+					where: { sha256, instituteId: instId },
+				});
+				if (existing && existing.relativePath) {
+					const existingExists = this.cloudStorage
+						? await this.cloudStorage.exists(existing.relativePath)
+						: existsSync(join(this.getUploadDir(), existing.relativePath));
+					if (existingExists && existing.relativePath !== relPath) {
+						if (existsSync(sourcePath)) {
+							try {
+								unlinkSync(sourcePath);
+							} catch (_) {}
+						}
+						const existingName = basename(existing.relativePath);
+						return {
+							filename: existingName,
+							url: `files/uploads/${existing.relativePath.replace(/\\/g, '/')}`,
+							deduplicated: true,
+						};
+					}
 				}
 			}
 
@@ -248,24 +386,38 @@ export class FilesService {
 					buf,
 					file.mimetype || 'application/octet-stream',
 				);
-				try {
-					unlinkSync(filePath);
-				} catch (_) {}
+				if (existsSync(sourcePath)) {
+					try {
+						unlinkSync(sourcePath);
+					} catch (_) {}
+				}
+			} else if (sourcePath !== targetPath) {
+				if (existsSync(sourcePath)) {
+					try {
+						renameSync(sourcePath, targetPath);
+					} catch (_) {
+						writeFileSync(targetPath, buf);
+						try {
+							unlinkSync(sourcePath);
+						} catch (_) {}
+					}
+				} else {
+					writeFileSync(targetPath, buf);
+				}
 			}
 
-			await manifestRepo
-				.save(
-					manifestRepo.create({
-						instituteId: instId,
-						sha256,
-						relativePath: relPath,
-						filename: file.filename,
-						mimeType: file.mimetype || 'application/octet-stream',
-						size: buf.length,
-						uploadedToTarget: false,
-					}),
-				)
-				.catch(() => null);
+			await this.registerFileManifest({
+				instituteId: instId,
+				sha256,
+				relativePath: relPath,
+				filename: file.filename,
+				mimeType: file.mimetype || 'application/octet-stream',
+				size: buf.length,
+				year: options?.year ?? null,
+				moduleName: targetModule,
+				entityName: options?.entityName ?? null,
+				entitySyncUuid: options?.entitySyncUuid ?? null,
+			});
 		} catch (_) {}
 
 		return {
@@ -403,20 +555,16 @@ export class FilesService {
 		quizId: string,
 		file?: Express.Multer.File,
 		body?: any,
+		options?: { instituteId?: number | null; year?: number | null },
 	): Promise<{ filename: string; url: string; path: string }> {
-		const baseUploadDir = this.getUploadDir();
-		const testDir = join(baseUploadDir, 'test', quizId);
-		if (!existsSync(testDir)) {
-			mkdirSync(testDir, { recursive: true });
-		}
-
-		// También asegurar reflejo en ./uploads/test/:quizId relativo a cwd
-		const devTestDir = join(process.cwd(), 'uploads', 'test', quizId);
-		if (devTestDir !== testDir && !existsSync(devTestDir)) {
-			try {
-				mkdirSync(devTestDir, { recursive: true });
-			} catch (_) {}
-		}
+		const safeQuiz = String(quizId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+		const ctx = await this.resolveQuizContext(safeQuiz);
+		const instId = Number(
+			options?.instituteId || body?.instituteId || ctx.instituteId || 1,
+		);
+		const year = Number(
+			options?.year || body?.year || ctx.year || new Date().getFullYear(),
+		);
 
 		const studentCode = body?.studentCode || body?.studentId || 'scan';
 		const section = body?.section ? `_sec${body.section}` : '';
@@ -429,12 +577,7 @@ export class FilesService {
 			this.deleteStudentScans(quizId, String(body.studentId), body?.section);
 		}
 
-		const timestamp = Date.now();
-		const filename = `${studentCode}${section}_${timestamp}.png`;
-		const filePath = join(testDir, filename);
-
 		let buffer: Buffer | null = null;
-
 		if (file && file.buffer) {
 			buffer = file.buffer;
 		} else if (file && file.path && existsSync(file.path)) {
@@ -453,65 +596,89 @@ export class FilesService {
 			);
 		}
 
-		writeFileSync(filePath, buffer);
+		const sha256 = createHash('sha256').update(buffer).digest('hex');
+		const shortHash = sha256.slice(0, 8);
+		const filename = `quiz${safeQuiz}_stu${studentCode}${section}_${Date.now()}_${shortHash}.png`;
+		const relPath = `inst_${instId}/${year}/quiz_scans/${filename}`;
 
-		if (devTestDir !== testDir && existsSync(devTestDir)) {
-			try {
-				writeFileSync(join(devTestDir, filename), buffer);
-			} catch (_) {}
+		if (this.cloudStorage?.isGcsEnabled()) {
+			await this.cloudStorage.uploadBuffer(relPath, buffer, 'image/png');
+		} else {
+			const targetDir = getStructuredUploadsDir({
+				instituteId: instId,
+				year,
+				moduleName: 'quiz_scans',
+			});
+			writeFileSync(join(targetDir, filename), buffer);
 		}
 
-		const relativeUrl = `files/uploads/test/${quizId}/${filename}`;
+		await this.registerFileManifest({
+			instituteId: instId,
+			sha256,
+			relativePath: relPath,
+			filename,
+			mimeType: 'image/png',
+			size: buffer.length,
+			year,
+			moduleName: 'quiz_scans',
+			entityName: 'QuizScan',
+		});
+
+		const relativeUrl = `files/uploads/${relPath}`;
 		return {
 			filename,
 			url: relativeUrl,
-			path: `uploads/test/${quizId}/${filename}`,
+			path: `uploads/${relPath}`,
 		};
 	}
 
-	saveSurveyScan(
+	async saveSurveyScan(
 		scopeId: string | number,
 		base64Image: string,
 		code?: string,
-	): { filename: string; url: string; path: string } {
-		const baseUploadDir = this.getUploadDir();
-		const surveyDir = join(baseUploadDir, 'surveys', String(scopeId));
-		if (!existsSync(surveyDir)) {
-			mkdirSync(surveyDir, { recursive: true });
-		}
-
-		const devSurveyDir = join(
-			process.cwd(),
-			'uploads',
-			'surveys',
-			String(scopeId),
-		);
-		if (devSurveyDir !== surveyDir && !existsSync(devSurveyDir)) {
-			try {
-				mkdirSync(devSurveyDir, { recursive: true });
-			} catch (_) {}
-		}
-
+		options?: { instituteId?: number | null; year?: number | null },
+	): Promise<{ filename: string; url: string; path: string }> {
+		const instId = Number(options?.instituteId || 1);
+		const year = Number(options?.year || new Date().getFullYear());
+		const safeScope = String(scopeId || 'general').replace(/[^a-zA-Z0-9_-]/g, '');
 		const safeCode = code
 			? String(code).replace(/[^a-zA-Z0-9_-]/g, '')
 			: 'scan';
-		const filename = `${safeCode}_${Date.now()}.png`;
-		const filePath = join(surveyDir, filename);
 
 		const base64Data = base64Image.replace(/^data:image\/\w+;base64,/, '');
 		const buffer = Buffer.from(base64Data, 'base64');
-		writeFileSync(filePath, buffer);
+		const sha256 = createHash('sha256').update(buffer).digest('hex');
+		const shortHash = sha256.slice(0, 8);
+		const filename = `srv${safeScope}_${safeCode}_${Date.now()}_${shortHash}.png`;
+		const relPath = `inst_${instId}/${year}/surveys/${filename}`;
 
-		if (devSurveyDir !== surveyDir && existsSync(devSurveyDir)) {
-			try {
-				writeFileSync(join(devSurveyDir, filename), buffer);
-			} catch (_) {}
+		if (this.cloudStorage?.isGcsEnabled()) {
+			await this.cloudStorage.uploadBuffer(relPath, buffer, 'image/png');
+		} else {
+			const targetDir = getStructuredUploadsDir({
+				instituteId: instId,
+				year,
+				moduleName: 'surveys',
+			});
+			writeFileSync(join(targetDir, filename), buffer);
 		}
+
+		await this.registerFileManifest({
+			instituteId: instId,
+			sha256,
+			relativePath: relPath,
+			filename,
+			mimeType: 'image/png',
+			size: buffer.length,
+			year,
+			moduleName: 'surveys',
+			entityName: 'SurveyResponse',
+		});
 
 		return {
 			filename,
-			url: `files/uploads/surveys/${scopeId}/${filename}`,
-			path: `uploads/surveys/${scopeId}/${filename}`,
+			url: `files/uploads/${relPath}`,
+			path: `uploads/${relPath}`,
 		};
 	}
 
@@ -581,32 +748,19 @@ export class FilesService {
 		);
 	}
 
-	saveOmrTemplateBackground(
+	async saveOmrTemplateBackground(
 		identifier: string,
 		dataOrBuffer: string | Buffer,
 		originalName?: string,
-	): { filename: string; url: string; path: string } {
-		const baseUploadDir = this.getUploadDir();
-		const omrDir = join(baseUploadDir, 'OMR', 'templates');
-		if (!existsSync(omrDir)) {
-			mkdirSync(omrDir, { recursive: true });
-		}
-
-		const devOmrDir = join(process.cwd(), 'uploads', 'OMR', 'templates');
-		if (devOmrDir !== omrDir && !existsSync(devOmrDir)) {
-			try {
-				mkdirSync(devOmrDir, { recursive: true });
-			} catch (_) {}
-		}
-
+		instituteId?: number | null,
+	): Promise<{ filename: string; url: string; path: string }> {
+		const instId = instituteId ? Number(instituteId) : 1;
 		const safeId = identifier
 			? String(identifier).replace(/[^a-zA-Z0-9_-]/g, '')
 			: 'template';
 		const ext = originalName
 			? extname(originalName).toLowerCase() || '.jpg'
 			: '.jpg';
-		const filename = `${safeId}_${Date.now()}${ext}`;
-		const filePath = join(omrDir, filename);
 
 		let buffer: Buffer;
 		if (Buffer.isBuffer(dataOrBuffer)) {
@@ -619,18 +773,47 @@ export class FilesService {
 			buffer = Buffer.from(cleanBase64, 'base64');
 		}
 
-		writeFileSync(filePath, buffer);
+		const sha256 = createHash('sha256').update(buffer).digest('hex');
+		const shortHash = sha256.slice(0, 8);
+		const filename = `tpl_${safeId}_${Date.now()}_${shortHash}${ext}`;
+		const relPath = `inst_${instId}/omr_templates/${filename}`;
 
-		if (devOmrDir !== omrDir && existsSync(devOmrDir)) {
-			try {
-				writeFileSync(join(devOmrDir, filename), buffer);
-			} catch (_) {}
+		if (this.cloudStorage?.isGcsEnabled()) {
+			const mime =
+				ext === '.png'
+					? 'image/png'
+					: ext === '.pdf'
+						? 'application/pdf'
+						: 'image/jpeg';
+			await this.cloudStorage.uploadBuffer(relPath, buffer, mime);
+		} else {
+			const targetDir = getStructuredUploadsDir({
+				instituteId: instId,
+				moduleName: 'omr_templates',
+			});
+			writeFileSync(join(targetDir, filename), buffer);
 		}
+
+		await this.registerFileManifest({
+			instituteId: instId,
+			sha256,
+			relativePath: relPath,
+			filename,
+			mimeType:
+				ext === '.png'
+					? 'image/png'
+					: ext === '.pdf'
+						? 'application/pdf'
+						: 'image/jpeg',
+			size: buffer.length,
+			moduleName: 'omr_templates',
+			entityName: 'OmrTemplate',
+		});
 
 		return {
 			filename,
-			url: `files/uploads/OMR/templates/${filename}`,
-			path: `uploads/OMR/templates/${filename}`,
+			url: `files/uploads/${relPath}`,
+			path: `uploads/${relPath}`,
 		};
 	}
 

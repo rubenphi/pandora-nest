@@ -22,6 +22,7 @@ import {
 import { AssignAreaToCourseDto } from './dto/assign-area-to-course.dto'; // New import
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
+import { isGlobalAdmin, resolveUserInstituteId } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { AddUserToCourseDto } from './dto/add-user.dto';
 import { EnrollmentStatus, UserToCourse } from '../users/userToCourse.entity';
@@ -129,7 +130,7 @@ export class CoursesService {
 			.catch(() => {
 				throw new NotFoundException('Course not found');
 			});
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to manage areas of this course',
 			);
@@ -190,7 +191,7 @@ export class CoursesService {
 				throw new NotFoundException('Course not found');
 			});
 
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to see areas of this course',
 			);
@@ -224,7 +225,7 @@ export class CoursesService {
 				throw new NotFoundException('Course not found');
 			});
 
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to assign areas to this course',
 			);
@@ -344,7 +345,7 @@ export class CoursesService {
 		});
 
 		if (
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user.institute.id !== assignment.course.institute.id
 		) {
 			throw new ForbiddenException(
@@ -366,7 +367,7 @@ export class CoursesService {
 		});
 
 		if (
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user.institute.id !== assignment.course.institute.id
 		) {
 			throw new ForbiddenException(
@@ -403,7 +404,7 @@ export class CoursesService {
 		// Ensure the requesting user is either an Admin/Director/Coordinator
 		// or the teacher themselves.
 		if (
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user.rol !== Role.Director &&
 			user.rol !== Role.Coordinator &&
 			user.id !== teacherId
@@ -421,10 +422,17 @@ export class CoursesService {
 					]
 				: { teacher: { id: teacherId } };
 
-		return await this.courseAreaTeacherRepository.find({
+		const rows = await this.courseAreaTeacherRepository.find({
 			where,
 			relations: ['area', 'course', 'course.institute'],
 		});
+		const effectiveInstId = user?.institute?.id ? Number(user.institute.id) : null;
+		if (effectiveInstId) {
+			return rows.filter(
+				(r) => Number(r.course?.institute?.id) === effectiveInstId,
+			);
+		}
+		return rows;
 	}
 
 	async getCourses(queryCourse: QueryCourseDto, user: User): Promise<Course[]> {
@@ -437,12 +445,10 @@ export class CoursesService {
 			'courseAreas.area',
 		];
 		if (queryCourse) {
+			const effectiveInstId = resolveUserInstituteId(user, queryCourse.instituteId);
 			const where: any = {
 				institute: {
-					id:
-						user.rol == Role.Admin
-							? queryCourse.instituteId
-							: user.institute.id,
+					id: effectiveInstId,
 				},
 			};
 			if (queryCourse.name) where.name = queryCourse.name;
@@ -472,7 +478,7 @@ export class CoursesService {
 			.catch(() => {
 				throw new NotFoundException('Course not found');
 			});
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException('You are not allowed to see a course');
 		}
 
@@ -480,7 +486,7 @@ export class CoursesService {
 	}
 	async createCourse(courseDto: CreateCourseDto, user: User): Promise<Course> {
 		if (
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user.institute.id !== courseDto.instituteId
 		) {
 			throw new ForbiddenException('You are not allowed to create this course');
@@ -580,7 +586,7 @@ export class CoursesService {
 				);
 			});
 
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException('You are not allowed to update this course');
 		}
 
@@ -596,7 +602,7 @@ export class CoursesService {
 				.catch(() => {
 					throw new NotFoundException('Institute not found');
 				});
-			if (user.rol !== Role.Admin && user.institute.id !== institute.id) {
+			if (!isGlobalAdmin(user) && user.institute.id !== institute.id) {
 				throw new ForbiddenException(
 					'You are not allowed to update this course',
 				);
@@ -663,7 +669,7 @@ export class CoursesService {
 			.catch(() => {
 				throw new NotFoundException('Course not found');
 			});
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to add areas to this course',
 			);
@@ -753,7 +759,7 @@ export class CoursesService {
 			.catch(() => {
 				throw new NotFoundException('Course not found');
 			});
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to delete areas from this course',
 			);
@@ -791,7 +797,7 @@ export class CoursesService {
 			.catch(() => {
 				throw new NotFoundException('Course not found');
 			});
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to see areas of this course',
 			);
@@ -904,7 +910,7 @@ export class CoursesService {
 			.catch(() => {
 				throw new NotFoundException('Course not found');
 			});
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to see lessons of this course',
 			);
@@ -940,7 +946,7 @@ export class CoursesService {
 			.catch(() => {
 				throw new NotFoundException('Course not found');
 			});
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException( 
 				'You are not allowed to see groups of this course',
 			);
@@ -1010,7 +1016,7 @@ export class CoursesService {
 			relations: ['user'],
 		});
 
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this course');
 		}
 		if (user.rol === Role.Student || user.rol === Role.Teacher) {
@@ -1037,7 +1043,7 @@ export class CoursesService {
 		});
 
 		// Verificar permisos
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this course');
 		}
 		if (user.rol === Role.Student || user.rol === Role.Teacher) {
@@ -1090,7 +1096,7 @@ export class CoursesService {
 				throw new NotFoundException('Course not found');
 			});
 
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to add users to this course',
 			);
@@ -1151,7 +1157,7 @@ export class CoursesService {
 			.catch(() => {
 				throw new NotFoundException('Course not found');
 			});
-		if (user.rol !== Role.Admin && user.institute.id !== course.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== course.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to delete users to this course',
 			);

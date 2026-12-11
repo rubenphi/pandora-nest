@@ -28,6 +28,18 @@ export class SyncFileManifest {
 	@Column({ type: 'int', default: 0 })
 	size: number;
 
+	@Column({ type: 'int', nullable: true })
+	year: number | null;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	moduleName: string | null;
+
+	@Column({ type: 'varchar', length: 80, nullable: true })
+	entityName: string | null;
+
+	@Column({ type: 'varchar', length: 64, nullable: true })
+	entitySyncUuid: string | null;
+
 	@Column({ type: 'boolean', default: false })
 	uploadedToTarget: boolean;
 

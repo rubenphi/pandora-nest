@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Role, Roles } from './roles.decorator';
 import { Auth, User } from 'src/common/decorators';
 import { User as UserEntity } from '../users/user.entity';
 import { AuthService } from './auth.service';
@@ -33,6 +34,16 @@ export class AuthController {
 			userLoged,
 		};
 	}
+	@Auth()
+	@Roles(Role.SuperAdmin)
+	@Post('switch-institute')
+	async switchInstitute(
+		@User() user: UserEntity,
+		@Body() body: { instituteId?: number | null },
+	) {
+		return this.authService.switchInstitute(user, body?.instituteId ?? null);
+	}
+
 	@Auth()
 	@Get('profile')
 	profile(@User() user: UserEntity) {

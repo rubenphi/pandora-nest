@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { jsPDF } from 'jspdf';
 import { getUploadsDir } from '../../common/utils/paths.util';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { User } from '../users/user.entity';
 import { UserGuardian } from '../users/user-guardian.entity';
@@ -69,7 +70,7 @@ import {
 } from '../institutes/institute-branding.service';
 import { documentTypeLabel } from '../../common/vars/document-types';
 
-const STAFF_ROLES = [Role.Admin, Role.Director, Role.Coordinator];
+const STAFF_ROLES = [Role.SuperAdmin, Role.Admin, Role.Director, Role.Coordinator];
 
 function hexToRgb(hex?: string | null): [number, number, number] | null {
   if (!hex || !/^#[0-9A-Fa-f]{6}$/.test(hex)) return null;
@@ -201,7 +202,7 @@ export class PeriodReportsService {
 			relations: ['institute', 'sede', 'educationGradeLevel', 'educationGradeLevel.educationLevel'],
 		});
 		if (!course) throw new NotFoundException('Course not found');
-		if (user?.rol !== Role.Admin && user?.institute?.id !== course.institute?.id) {
+		if (!isGlobalAdmin(user) && user?.institute?.id !== course.institute?.id) {
 			throw new ForbiddenException('No autorizado para este curso');
 		}
 		return course;
@@ -213,7 +214,7 @@ export class PeriodReportsService {
 			relations: ['institute'],
 		});
 		if (!period) throw new NotFoundException('Period not found');
-		if (user?.rol !== Role.Admin && user?.institute?.id !== period.institute?.id) {
+		if (!isGlobalAdmin(user) && user?.institute?.id !== period.institute?.id) {
 			throw new ForbiddenException('No autorizado para este periodo');
 		}
 		return period;
@@ -224,7 +225,7 @@ export class PeriodReportsService {
 		const institute = await this.instituteRepo.findOneBy({ id: dto.instituteId });
 		if (!institute) throw new NotFoundException('Institute not found');
 		const period = await this.getPeriod(dto.periodId, user);
-		if (user?.rol !== Role.Admin && user?.institute?.id !== dto.instituteId) {
+		if (!isGlobalAdmin(user) && user?.institute?.id !== dto.instituteId) {
 			throw new ForbiddenException('No autorizado');
 		}
 		let deadline = await this.deadlineRepo.findOne({
@@ -253,7 +254,7 @@ export class PeriodReportsService {
 	}
 
 	async getDeadlines(instituteId: number, year: number, user: User) {
-		const effectiveInstituteId = user?.rol === Role.Admin ? instituteId : user?.institute?.id;
+		const effectiveInstituteId = isGlobalAdmin(user) ? instituteId : user?.institute?.id;
 		if (!effectiveInstituteId) return [];
 		return this.deadlineRepo.find({
 			where: { institute: { id: effectiveInstituteId }, ...(year ? { year } : {}) },
@@ -654,7 +655,7 @@ export class PeriodReportsService {
 			relations: ['course', 'course.institute', 'period', 'students', 'students.student'],
 		});
 		if (!sheet) throw new NotFoundException('Sheet not found');
-		if (user.rol !== Role.Admin && user.institute?.id !== sheet.course.institute.id) throw new ForbiddenException('No autorizado');
+		if (!isGlobalAdmin(user) && user.institute?.id !== sheet.course.institute.id) throw new ForbiddenException('No autorizado');
 		const row = sheet.students.find((s) => s.student?.id === Number(studentId));
 		if (!row) throw new NotFoundException('Student not found in sheet');
 		if (dto.reportedAverage !== undefined) {
@@ -1723,7 +1724,7 @@ export class PeriodReportsService {
 	async getAnnualReport(dto: AnnualReportQueryDto, user: User) {
 		const instituteId = dto.instituteId ?? user?.institute?.id;
 		if (!instituteId) throw new BadRequestException('No se pudo resolver la institución');
-		if (user?.rol !== Role.Admin && user?.institute?.id !== instituteId) {
+		if (!isGlobalAdmin(user) && user?.institute?.id !== instituteId) {
 			throw new ForbiddenException('No autorizado para esta institución');
 		}
 
@@ -2170,7 +2171,7 @@ export class PeriodReportsService {
 	async getPeriodSummaryReport(dto: PeriodSummaryQueryDto, user: User) {
 		const instituteId = dto.instituteId ?? user?.institute?.id;
 		if (!instituteId) throw new BadRequestException('No se pudo resolver la institución');
-		if (user?.rol !== Role.Admin && user?.institute?.id !== instituteId) {
+		if (!isGlobalAdmin(user) && user?.institute?.id !== instituteId) {
 			throw new ForbiddenException('No autorizado para esta institución');
 		}
 
@@ -2586,7 +2587,7 @@ export class PeriodReportsService {
 			if (!link) throw new ForbiddenException('No autorizado');
 		} else if (user.rol === Role.Student || user.rol === Role.User) {
 			if (report.student?.id !== user.id) throw new ForbiddenException('No autorizado');
-		} else if (user.rol !== Role.Admin && user.institute?.id !== report.course.institute.id) {
+		} else if (!isGlobalAdmin(user) && user.institute?.id !== report.course.institute.id) {
 			throw new ForbiddenException('No autorizado');
 		}
 		const abs = join(getUploadsDir(), report.filePath);
@@ -2678,7 +2679,7 @@ export class PeriodReportsService {
 
 	private async assertCodeBankAccess(user: User, instituteId: number) {
 		if (!this.isStaff(user) && user?.rol !== Role.Teacher) throw new ForbiddenException('No autorizado');
-		if (user?.rol !== Role.Admin && user?.institute?.id !== instituteId) throw new ForbiddenException('No autorizado');
+		if (!isGlobalAdmin(user) && user?.institute?.id !== instituteId) throw new ForbiddenException('No autorizado');
 	}
 
 	async getReportCodeBanks(user: User, query: { instituteId: number; year: number; type?: ReportCodeBankType; areaId?: number; educationGradeLevelId?: number }) {
@@ -2787,7 +2788,7 @@ export class PeriodReportsService {
 		if (!this.isStaff(user)) throw new ForbiddenException('Solo coordinación/admin puede cerrar bancos de códigos');
 		const bank = await this.codeBankRepo.findOne({ where: { id: Number(dto.id) }, relations: ['institute'] });
 		if (!bank) throw new NotFoundException('Banco no encontrado');
-		if (user.rol !== Role.Admin && user.institute?.id !== bank.institute.id) throw new ForbiddenException('No autorizado');
+		if (!isGlobalAdmin(user) && user.institute?.id !== bank.institute.id) throw new ForbiddenException('No autorizado');
 		bank.status = 'CLOSED';
 		bank.closedAt = new Date();
 		bank.closedBy = user;
@@ -2840,7 +2841,7 @@ export class PeriodReportsService {
 			relations: ['course', 'course.institute'],
 		});
 		if (!sheet) throw new NotFoundException('Planilla no encontrada');
-		if (user?.rol !== Role.Admin && user?.institute?.id !== sheet.course.institute.id) throw new ForbiddenException('No autorizado');
+		if (!isGlobalAdmin(user) && user?.institute?.id !== sheet.course.institute.id) throw new ForbiddenException('No autorizado');
 		return { sheetId: sheet.id, codes: this.normalizeCodeItems(sheet.personalCodes || this.defaultPersonalCodes(), 1, 20) };
 	}
 
@@ -2850,7 +2851,7 @@ export class PeriodReportsService {
 			relations: ['course', 'course.institute'],
 		});
 		if (!sheet) throw new NotFoundException('Planilla no encontrada');
-		if (user?.rol !== Role.Admin && user?.institute?.id !== sheet.course.institute.id) throw new ForbiddenException('No autorizado');
+		if (!isGlobalAdmin(user) && user?.institute?.id !== sheet.course.institute.id) throw new ForbiddenException('No autorizado');
 		sheet.personalCodes = this.normalizeCodeItems(dto.codes, 1, 20);
 		await this.sheetRepo.save(sheet);
 		await this.audit('SHEET_PERSONAL_CODES_SAVED', user, {
@@ -2875,7 +2876,7 @@ export class PeriodReportsService {
 
 		const instituteId = dto.instituteId ?? user?.institute?.id;
 		if (!instituteId) throw new BadRequestException('No se pudo resolver la institución');
-		if (user?.rol !== Role.Admin && user?.institute?.id !== instituteId) {
+		if (!isGlobalAdmin(user) && user?.institute?.id !== instituteId) {
 			throw new ForbiddenException('No autorizado para esta institución');
 		}
 

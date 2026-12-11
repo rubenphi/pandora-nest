@@ -16,6 +16,8 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Role, Roles } from '../auth/roles.decorator';
 import { SyncAuthGuard } from './sync.guard';
 import { User } from '../../common/decorators';
 import { resolveUserInstituteId } from '../../common/utils/tenant.util';
@@ -261,6 +263,49 @@ export class SyncController {
 	@UseGuards(JwtAuthGuard)
 	@Post('files/cleanup-orphans')
 	async cleanupOrphans(@User() user: any, @Body() body?: { dryRun?: boolean }) {
+		const instituteId = resolveUserInstituteId(user);
+		return this.syncService.cleanupOrphanFiles(Boolean(body?.dryRun), instituteId);
+	}
+
+	@ApiBearerAuth()
+	@UseGuards(JwtAuthGuard)
+	@Post('files/cleanup-by-year')
+	async cleanupFilesByYear(
+		@User() user: any,
+		@Body() body: { year: number; dryRun?: boolean },
+	) {
+		const instituteId = resolveUserInstituteId(user);
+		return this.syncService.cleanupFilesByYear({
+			year: Number(body?.year),
+			dryRun: Boolean(body?.dryRun),
+			instituteId,
+		});
+	}
+
+	@ApiBearerAuth()
+	@UseGuards(JwtAuthGuard, RolesGuard)
+	@Roles(Role.Admin, Role.SuperAdmin)
+	@Post('cloud/files/cleanup-by-year')
+	async cleanupCloudFilesByYear(
+		@User() user: any,
+		@Body() body: { year: number; dryRun?: boolean },
+	) {
+		const instituteId = resolveUserInstituteId(user);
+		return this.syncService.cleanupFilesByYear({
+			year: Number(body?.year),
+			dryRun: Boolean(body?.dryRun),
+			instituteId,
+		});
+	}
+
+	@ApiBearerAuth()
+	@UseGuards(JwtAuthGuard, RolesGuard)
+	@Roles(Role.Admin, Role.SuperAdmin)
+	@Post('cloud/files/cleanup-orphans')
+	async cleanupCloudOrphans(
+		@User() user: any,
+		@Body() body?: { dryRun?: boolean },
+	) {
 		const instituteId = resolveUserInstituteId(user);
 		return this.syncService.cleanupOrphanFiles(Boolean(body?.dryRun), instituteId);
 	}

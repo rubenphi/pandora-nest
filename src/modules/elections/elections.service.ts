@@ -303,7 +303,7 @@ export class ElectionsService implements OnModuleInit {
 	}
 
 	private isGlobalDirective(user: User): boolean {
-		return [Role.Admin, Role.Director, Role.Coordinator].includes(
+		return [Role.SuperAdmin, Role.Admin, Role.Director, Role.Coordinator].includes(
 			user.rol as Role,
 		);
 	}

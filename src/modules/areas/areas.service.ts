@@ -11,6 +11,7 @@ import { Lesson } from '../lessons/lesson.entity';
 import { CreateAreaDto, UpdateAreaDto, QueryAreaDto } from './dto';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 
 @Injectable()
@@ -27,7 +28,7 @@ export class AreasService {
 			const where: any = {
 				institute: {
 					id:
-						user.rol == Role.Admin
+						isGlobalAdmin(user)
 							? queryArea.instituteId
 							: user.institute.id,
 				},
@@ -51,13 +52,13 @@ export class AreasService {
 			.catch(() => {
 				throw new NotFoundException('Area not found');
 			});
-		if (user.institute.id !== area.institute.id) {
+		if (!isGlobalAdmin(user) && Number(user.institute?.id) !== Number(area.institute?.id)) {
 			throw new ForbiddenException('You are not allowed to view this area');
 		}
 		return area;
 	}
 	async createArea(areaDto: CreateAreaDto, user: User): Promise<Area> {
-		if (user.institute.id !== areaDto.instituteId) {
+		if (!isGlobalAdmin(user) && Number(user.institute?.id) !== Number(areaDto.instituteId)) {
 			throw new ForbiddenException('You are not allowed to create this area');
 		}
 		const institute: Institute = await this.instituteRepository
@@ -79,7 +80,7 @@ export class AreasService {
 		areaDto: UpdateAreaDto,
 		user: User,
 	): Promise<Area> {
-		if (user.institute.id !== areaDto.instituteId) {
+		if (!isGlobalAdmin(user) && Number(user.institute?.id) !== Number(areaDto.instituteId)) {
 			throw new ForbiddenException('You are not allowed to update this area');
 		}
 		const institute: Institute = await this.instituteRepository

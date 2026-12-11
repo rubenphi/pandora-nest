@@ -1,4 +1,4 @@
-﻿import {
+import {
 	BadRequestException,
 	ForbiddenException,
 	Injectable,
@@ -24,6 +24,7 @@ export const ANSWER_SCOPE_DENIED_MESSAGE =
 	'La respuesta no corresponde a un usuario o grupo asignado al curso de este cuestionario.';
 
 const STAFF_ROLES: string[] = [
+	Role.SuperAdmin,
 	Role.Admin,
 	Role.Director,
 	Role.Coordinator,

@@ -15,6 +15,7 @@ import { Course } from '../courses/course.entity';
 import { Area } from '../areas/area.entity';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
+import { isGlobalAdmin, resolveUserInstituteId } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { Period } from '../periods/period.entity';
 import { ActivitiesService } from '../activities/activities.service';
@@ -96,6 +97,7 @@ export class LessonsService {
 				courseId: queryLesson?.courseId ?? allowedCourseIds[0],
 			};
 		}
+		const effectiveInstId = resolveUserInstituteId(user, queryLesson?.instituteId);
 		if (queryLesson) {
 			return await this.lessonRepository.find({
 				where: {
@@ -108,16 +110,19 @@ export class LessonsService {
 					date: queryLesson.date,
 					exist: queryLesson.exist,
 					period: { id: queryLesson.periodId },
-					institute: { id: queryLesson.instituteId },
+					institute: { id: effectiveInstId },
 					type: queryLesson.type as any, // Cast to any or LessonType if imported
 				},
 				relations: ['course', 'area', 'institute'],
 			});
 		} else {
 			return await this.lessonRepository.find({
-				...(allowedCourseIds !== null
-					? { where: { course: { id: In(allowedCourseIds) } } }
-					: {}),
+				where: {
+					institute: { id: effectiveInstId },
+					...(allowedCourseIds !== null
+						? { course: { id: In(allowedCourseIds) } }
+						: {}),
+				},
 				relations: ['course', 'area', 'institute'],
 			});
 		}
@@ -263,7 +268,7 @@ export class LessonsService {
 			exist: lessonDto.exist,
 		});
 		lesson.author = lesson.author ?? user;
-		if (user.rol !== Role.Admin && user.id !== lesson.author.id) {
+		if (!isGlobalAdmin(user) && user.id !== lesson.author.id) {
 			throw new ForbiddenException('You are not allowed to update this lesson');
 		}
 		if (!lesson) {
@@ -288,7 +293,7 @@ export class LessonsService {
 		if (user.institute.id !== lesson.institute.id) {
 			throw new ForbiddenException('You are not allowed to delete this lesson');
 		}
-		if (user.rol !== Role.Admin && user.id !== lesson.author.id) {
+		if (!isGlobalAdmin(user) && user.id !== lesson.author.id) {
 			throw new ForbiddenException('You are not allowed to update this lesson');
 		}
 		this.lessonRepository.remove(lesson);

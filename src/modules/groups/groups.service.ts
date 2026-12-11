@@ -1,4 +1,4 @@
-﻿import {
+import {
 	ForbiddenException,
 	Injectable,
 	NotFoundException,
@@ -12,6 +12,7 @@ import { Course } from '../courses/course.entity';
 import { Answer } from '../answers/answer.entity';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { UserToGroup } from '../users/userToGroup.entity';
 import { AddUserToGroupDto } from './dto/add-user.dto';
@@ -66,7 +67,7 @@ export class GroupsService {
 					exist: queryGroup.exist,
 					institute: {
 						id:
-							user.rol == Role.Admin
+							isGlobalAdmin(user)
 								? queryGroup.instituteId
 								: user.institute.id,
 					},
@@ -89,7 +90,7 @@ export class GroupsService {
 			.catch(() => {
 				throw new NotFoundException('Group not found');
 			});
-		if (user.rol !== Role.Admin && user.institute.id !== group.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== group.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this group');
 		}
 				if (user.rol === Role.Student) {
@@ -112,7 +113,7 @@ export class GroupsService {
 		return group;
 	}
 	async createGroup(groupDto: CreateGroupDto, user: User): Promise<Group> {
-		if (user.rol !== Role.Admin && user.institute.id !== groupDto.instituteId) {
+		if (!isGlobalAdmin(user) && user.institute.id !== groupDto.instituteId) {
 			throw new ForbiddenException('You are not allowed to create this group');
 		}
 		const course: Course = await this.courseRepository
@@ -157,7 +158,7 @@ export class GroupsService {
 			});
 
 		const instituteId = groupDto.instituteId ?? existingGroup.institute?.id;
-		if (user.rol !== Role.Admin && user.institute.id !== instituteId) {
+		if (!isGlobalAdmin(user) && user.institute.id !== instituteId) {
 			throw new ForbiddenException('You are not allowed to update this group');
 		}
 
@@ -248,7 +249,7 @@ export class GroupsService {
 			.catch(() => {
 				throw new NotFoundException('Group not found');
 			});
-		if (user.rol !== Role.Admin && user.institute.id !== group.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== group.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this group');
 		}
 				if (user.rol === Role.Student) {
@@ -284,7 +285,7 @@ export class GroupsService {
 			.catch(() => {
 				throw new NotFoundException('Group not found');
 			});
-		if (user.rol !== Role.Admin && user.institute.id !== group.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== group.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this group');
 		}
 				if (user.rol === Role.Student) {
@@ -323,7 +324,7 @@ export class GroupsService {
 				throw new NotFoundException('Group not found');
 			});
 
-		if (user.rol !== Role.Admin && user.institute.id !== group.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== group.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this group');
 		}
 
@@ -365,7 +366,7 @@ export class GroupsService {
 				throw new NotFoundException('Group not found');
 			});
 
-		if (user.rol !== Role.Admin && user.institute.id !== group.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== group.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this group');
 		}
 
@@ -415,7 +416,7 @@ export class GroupsService {
 				throw new NotFoundException('Group not found');
 			});
 
-		if (user.rol !== Role.Admin && user.institute.id !== group.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== group.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this group');
 		}
 

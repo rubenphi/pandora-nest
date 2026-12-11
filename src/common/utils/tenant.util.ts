@@ -37,3 +37,40 @@ export function resolveUserInstituteId(
 
 	return userInstId;
 }
+
+/**
+ * Indica si el usuario tiene rol SuperAdmin de plataforma.
+ */
+export function isSuperAdmin(user: any): boolean {
+	return user?.rol === Role.SuperAdmin;
+}
+
+/**
+ * Indica si el usuario es administrador global (SuperAdmin o Admin).
+ */
+export function isGlobalAdmin(user: any): boolean {
+	return user?.rol === Role.SuperAdmin || user?.rol === Role.Admin;
+}
+
+/**
+ * Indica si el usuario puede administrar una institución específica:
+ * SuperAdmin o Admin siempre; Director solo si pertenece a la institución.
+ */
+export function canManageInstitute(
+	user: any,
+	instituteId?: number | string | null,
+	includeDirector = true,
+): boolean {
+	if (!user) return false;
+	if (isGlobalAdmin(user)) return true;
+	if (
+		includeDirector &&
+		user.rol === Role.Director &&
+		instituteId !== undefined &&
+		instituteId !== null &&
+		Number(user.institute?.id) === Number(instituteId)
+	) {
+		return true;
+	}
+	return false;
+}

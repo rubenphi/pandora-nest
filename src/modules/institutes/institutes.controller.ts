@@ -67,6 +67,34 @@ export class InstitutesController {
 		return this.instituteService.createInstituteWithAdmin(body, user);
 	}
 
+	@Roles(Role.SuperAdmin)
+	@Auth()
+	@Patch('platform/:id')
+	@ApiOperation({ summary: 'Update institute from platform console (SuperAdmin only)' })
+	updateInstituteFromPlatform(
+		@Param('id') id: number,
+		@Body() institute: UpdateInstituteDto,
+		@User() user: UserEntity,
+	) {
+		return this.instituteService.updateInstitute(Number(id), institute, user);
+	}
+
+	@Roles(Role.SuperAdmin)
+	@Auth()
+	@Get('platform/:id/admins')
+	@ApiOperation({ summary: 'List admins and directors of an institute (SuperAdmin only)' })
+	getInstituteAdmins(@Param('id') id: number) {
+		return this.instituteService.getPlatformInstituteAdmins(Number(id));
+	}
+
+	@Roles(Role.SuperAdmin)
+	@Auth()
+	@Post('platform/:id/admins')
+	@ApiOperation({ summary: 'Create an admin or director for an institute (SuperAdmin only)' })
+	createInstituteAdmin(@Param('id') id: number, @Body() body: any) {
+		return this.instituteService.createPlatformInstituteAdmin(Number(id), body);
+	}
+
 	@Auth()
 	@Get(':id')
 	@ApiOperation({ summary: 'Get an institute by id' })

@@ -7,6 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
@@ -23,7 +24,7 @@ export class SedesService {
 	) {}
 
 	private assertCanManageInstitute(user: User, instituteId: number): void {
-		if (user.rol !== Role.Admin && user.institute?.id !== instituteId) {
+		if (!isGlobalAdmin(user) && Number(user.institute?.id) !== Number(instituteId)) {
 			throw new ForbiddenException(
 				'You are not allowed to manage sedes of this institute',
 			);
@@ -40,7 +41,7 @@ export class SedesService {
 
 	async getSedes(querySede: QuerySedeDto, user: User): Promise<Sede[]> {
 		const instituteId =
-			user.rol === Role.Admin ? querySede?.instituteId : user.institute?.id;
+			isGlobalAdmin(user) ? querySede?.instituteId : user.institute?.id;
 		const where: any = {};
 		if (instituteId !== undefined && instituteId !== null) {
 			where.institute = { id: instituteId };

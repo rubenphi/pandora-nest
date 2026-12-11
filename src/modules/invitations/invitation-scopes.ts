@@ -19,9 +19,9 @@ export interface InvitationScopeDefinition {
   validityHours: number;
 }
 
-const STAFF = [Role.Admin, Role.Director, Role.Coordinator];
+const STAFF = [Role.SuperAdmin, Role.Admin, Role.Director, Role.Coordinator];
 // El administrador puede emitir cualquier alcance, incluidos los operativos del docente.
-const TEACHER_AND_ADMIN = [Role.Admin, Role.Teacher];
+const TEACHER_AND_ADMIN = [Role.SuperAdmin, Role.Admin, Role.Teacher];
 
 export const INVITATION_SCOPE_DEFINITIONS: Record<
   InvitationScope,
@@ -59,7 +59,7 @@ export const INVITATION_SCOPE_DEFINITIONS: Record<
   },
   [InvitationScope.InstituteReassign]: {
     label: 'Reasignar instituto',
-    allowedRoles: [Role.Admin, Role.Director],
+    allowedRoles: [Role.SuperAdmin, Role.Admin, Role.Director],
     validityHours: 24,
   },
   [InvitationScope.GradesReportUnlock]: {

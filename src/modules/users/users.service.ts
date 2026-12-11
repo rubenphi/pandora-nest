@@ -24,6 +24,7 @@ import { EnrollmentStatus, UserToCourse } from './userToCourse.entity';
 import { QueryUserCoursesDto } from './dto/query-users-courses.dto';
 import { QueryUserGroupsDto } from './dto/query-users-group.dto';
 import { UserToGroup } from './userToGroup.entity';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { UserToGroupDto } from './dto/user-to-group.dto';
 import { AssignmentType } from './dto/deactivate-user-assignments.dto';
@@ -447,13 +448,18 @@ export class UsersService {
 
 		// Un usuario no directivo no puede escalar su propio rol mediante PATCH.
 		const esDirectivo =
+			user.rol === Role.SuperAdmin ||
 			user.rol === Role.Admin ||
 			user.rol === Role.Director ||
 			user.rol === Role.Coordinator;
 		if (!esDirectivo && userDto.rol && userDto.rol !== userToUpdate.rol) {
 			throw new ForbiddenException('No puedes cambiar tu rol');
 		}
-		if (userDto.rol === Role.Admin && user.rol !== Role.Admin) {
+		if (
+			userDto.rol === Role.Admin &&
+			user.rol !== Role.Admin &&
+			user.rol !== Role.SuperAdmin
+		) {
 			throw new ForbiddenException('Solo un administrador puede asignar admin');
 		}
 
@@ -575,7 +581,7 @@ export class UsersService {
 
 		let requiresAuthorizationCode = true;
 
-		if (userLoged?.rol === Role.Admin) {
+		if (isGlobalAdmin(userLoged)) {
 			requiresAuthorizationCode = false;
 		} else if (userLoged?.rol === Role.Teacher) {
 			// Check if the teacher is an admin of the course associated with the group
@@ -725,7 +731,7 @@ export class UsersService {
 		}
 		if (
 			userLoged &&
-			userLoged.rol !== Role.Admin &&
+			!isGlobalAdmin(userLoged) &&
 			(userLoged.institute?.id !== student.institute?.id ||
 				userLoged.institute?.id !== guardian.institute?.id)
 		) {

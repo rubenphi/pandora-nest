@@ -5,10 +5,15 @@ import {
 	NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ILike, Not, Repository } from 'typeorm';
+import { ILike, In, Not, Repository } from 'typeorm';
 import { existsSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
 import { getInstituteUploadsDir } from '../../common/utils/paths.util';
+import {
+	canManageInstitute,
+	isGlobalAdmin,
+	resolveUserInstituteId,
+} from '../../common/utils/tenant.util';
 
 import { Institute } from './institute.entity';
 import { Lesson } from '../lessons/lesson.entity';
@@ -77,11 +82,16 @@ export class InstitutesService {
 
 	async getPlatformOverview() {
 		const institutes = await this.instituteRepository.find({
+			relations: ['owner'],
 			order: { id: 'ASC' },
 		});
+		const courseRepo = this.instituteRepository.manager.getRepository(Course);
 		const results = [];
 		for (const inst of institutes) {
 			const usersCount = await this.userRepository.count({
+				where: { institute: { id: inst.id } },
+			});
+			const coursesCount = await courseRepo.count({
 				where: { institute: { id: inst.id } },
 			});
 			const instDir = getInstituteUploadsDir(inst.id);
@@ -90,12 +100,98 @@ export class InstitutesService {
 				id: inst.id,
 				name: inst.name,
 				exist: inst.exist,
+				nameOrder: inst.nameOrder || 'lastName-first',
+				owner: inst.owner
+					? {
+							id: inst.owner.id,
+							name: inst.owner.name,
+							lastName: inst.owner.lastName,
+							code: inst.owner.code,
+						}
+					: null,
 				usersCount,
+				coursesCount,
 				storageBytes,
 				storageMB: Math.round((storageBytes / (1024 * 1024)) * 100) / 100,
 			});
 		}
 		return results;
+	}
+
+	async getPlatformInstituteAdmins(instituteId: number) {
+		await this.getInstitute(instituteId);
+		const admins = await this.userRepository.find({
+			where: {
+				institute: { id: instituteId },
+				rol: In([Role.SuperAdmin, Role.Admin, Role.Director]),
+			},
+			order: { id: 'ASC' },
+		});
+		return admins.map((u) => ({
+			id: u.id,
+			name: u.name,
+			lastName: u.lastName,
+			email: u.email,
+			code: u.code,
+			document: u.document,
+			rol: u.rol,
+			exist: u.exist,
+		}));
+	}
+
+	async createPlatformInstituteAdmin(
+		instituteId: number,
+		body: {
+			name?: string;
+			lastName?: string;
+			email?: string;
+			code?: string;
+			password?: string;
+			rol?: string;
+		},
+	) {
+		const inst = await this.getInstitute(instituteId);
+		const code = body?.code ? String(body.code).trim() : '';
+		const password = body?.password ? String(body.password) : '';
+		if (!code || !password || password.length < 6) {
+			throw new BadRequestException(
+				'Código y contraseña (mínimo 6 caracteres) son requeridos',
+			);
+		}
+		const existsCode = await this.userRepository.findOne({ where: { code } });
+		if (existsCode) {
+			throw new BadRequestException('Ya existe un usuario con ese código');
+		}
+		const email = body?.email ? String(body.email).trim() : null;
+		if (email) {
+			const existsEmail = await this.userRepository.findOne({ where: { email } });
+			if (existsEmail) {
+				throw new BadRequestException('Ya existe un usuario con ese correo');
+			}
+		}
+		const targetRole =
+			body?.rol === Role.Director ? Role.Director : Role.Admin;
+		const newAdmin = this.userRepository.create({
+			name: body?.name?.trim() || 'Admin',
+			lastName: body?.lastName?.trim() || inst.name,
+			email,
+			code,
+			document: code,
+			password,
+			rol: targetRole,
+			exist: true,
+			institute: inst,
+		});
+		const saved = await this.userRepository.save(newAdmin);
+		return {
+			id: saved.id,
+			name: saved.name,
+			lastName: saved.lastName,
+			email: saved.email,
+			code: saved.code,
+			rol: saved.rol,
+			exist: saved.exist,
+		};
 	}
 
 	async createInstituteWithAdmin(
@@ -173,10 +269,7 @@ export class InstitutesService {
 		instituteDto: UpdateInstituteDto,
 		user: User,
 	): Promise<Institute> {
-		if (
-			user.rol !== Role.Admin &&
-			(user.rol !== Role.Director || user.institute?.id !== id)
-		) {
+		if (!canManageInstitute(user, id, true)) {
 			throw new ForbiddenException(
 				'Only an administrator or the institute rector can update this institute',
 			);
@@ -231,7 +324,8 @@ export class InstitutesService {
 	}
 
 	async getLessonsByInstitute(id: number, user: User): Promise<Lesson[]> {
-		if (user.rol !== Role.Admin && user.institute.id !== id)
+		const effectiveInstId = resolveUserInstituteId(user, id);
+		if (!isGlobalAdmin(user) && effectiveInstId !== Number(id))
 			throw new ForbiddenException(
 				'You are not allowed to see lessons of this institute',
 			);
@@ -247,7 +341,8 @@ export class InstitutesService {
 	}
 
 	async getCoursesByInstitute(id: number, user: User): Promise<Course[]> {
-		if (user.rol !== Role.Admin && user.institute.id !== id)
+		const effectiveInstId = resolveUserInstituteId(user, id);
+		if (!isGlobalAdmin(user) && effectiveInstId !== Number(id))
 			throw new ForbiddenException(
 				'You are not allowed to see courses of this institute',
 			);
@@ -266,7 +361,8 @@ export class InstitutesService {
 		id: number,
 		user: User,
 	): Promise<Invitation[]> {
-		if (user.rol !== Role.Admin && user.institute.id !== id)
+		const effectiveInstId = resolveUserInstituteId(user, id);
+		if (!isGlobalAdmin(user) && effectiveInstId !== Number(id))
 			throw new ForbiddenException(
 				'You are not allowed to see courses of this institute',
 			);
@@ -286,7 +382,8 @@ export class InstitutesService {
 		user: User,
 		queryUser: QueryUsersOfCourseDto,
 	): Promise<User[]> {
-		if (user.rol !== Role.Admin && user.institute.id !== id) {
+		const effectiveInstId = resolveUserInstituteId(user, id);
+		if (!isGlobalAdmin(user) && effectiveInstId !== Number(id)) {
 			throw new ForbiddenException('You are not allowed to see this course');
 		}
 		if (user.rol === Role.Student) {
@@ -333,7 +430,8 @@ export class InstitutesService {
 	}
 
 	async getGroupsByInstitute(id: number, user: User): Promise<Group[]> {
-		if (user.rol !== Role.Admin && user.institute.id !== id)
+		const effectiveInstId = resolveUserInstituteId(user, id);
+		if (!isGlobalAdmin(user) && effectiveInstId !== Number(id))
 			throw new ForbiddenException(
 				'You are not allowed to see groups of this institute',
 			);

@@ -15,6 +15,7 @@ import { Period } from '../periods/period.entity';
 import { UserToGroup } from '../users/userToGroup.entity';
 import { User } from '../users/user.entity';
 import { CastVoteDto, CreatePollDto, QueryPollDto, UpdatePollDto } from './dto';
+import { isGlobalAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 
 @Injectable()
@@ -150,7 +151,7 @@ export class PollsService {
 			});
 
 		if (
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user.rol !== Role.Director &&
 			user.rol !== Role.Coordinator &&
 			user.rol !== Role.Teacher &&
@@ -334,7 +335,7 @@ export class PollsService {
 			});
 
 		if (
-			user.rol !== Role.Admin &&
+			!isGlobalAdmin(user) &&
 			user.rol !== Role.Director &&
 			user.rol !== Role.Coordinator &&
 			user.rol !== Role.Teacher &&
