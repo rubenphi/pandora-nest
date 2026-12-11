@@ -2849,6 +2849,24 @@ export class SyncService implements OnModuleInit {
 				}
 			}
 
+			const pushedRecords = Number(this.clientJob.results.push?.totalMoved ?? 0);
+			const pulledRecords = Number(this.clientJob.results.pull?.totalMoved ?? 0);
+			const uploadedFiles = Number(
+				this.clientJob.results.upload_files?.uploaded ?? 0,
+			);
+			const downloadedFiles = Number(
+				this.clientJob.results.download_files?.downloaded ?? 0,
+			);
+			this.clientJob.results.summary = {
+				pushedRecords,
+				pulledRecords,
+				uploadedFiles,
+				downloadedFiles,
+				direction,
+				includeDatabase,
+				includeFiles,
+			};
+
 			const nowIso = new Date().toISOString();
 			this.clientJob.currentStep = 'done';
 			this.clientJob.progress = 100;
