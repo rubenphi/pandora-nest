@@ -774,6 +774,15 @@ export class SyncService implements OnModuleInit {
 					}
 				}
 				if (targetEntity) {
+					if (relProp === '__gradable') {
+						entityInstance.gradableId = Number((targetEntity as any).id);
+						continue;
+					}
+					if (relProp.startsWith('__raw_')) {
+						const colName = relProp.slice(6);
+						entityInstance[colName] = Number((targetEntity as any).id);
+						continue;
+					}
 					if (
 						instituteId &&
 						ref.targetEntity === 'Institute' &&
@@ -849,7 +858,11 @@ export class SyncService implements OnModuleInit {
 			LessonItem: ['lesson', 'institute'],
 			Option: ['question', 'institute'],
 			Answer: ['user', 'institute'],
-			ObservationDescargo: ['observation', 'institute'],
+			ObservationDescargo: ['observacion', 'curso', 'institute'],
+			Observation: ['curso', 'institute'],
+			AttendanceRecord: ['session', 'institute'],
+			LessonPlan: ['lesson', 'institute'],
+			StudentCriterionPermission: ['activity', 'lesson', 'institute'],
 			Poll: ['course', 'institute'],
 			PollOption: ['poll', 'course', 'institute'],
 			PollVote: ['poll', 'course', 'institute'],
@@ -899,6 +912,7 @@ export class SyncService implements OnModuleInit {
 			'SurveyTemplate',
 			'SurveySession',
 			'SurveyResponse',
+			'FixedOrderGrant',
 		]);
 		return globalCatalogs.has(meta.name);
 	}
@@ -933,7 +947,7 @@ export class SyncService implements OnModuleInit {
 			Answer: ['question', 'quiz', 'lesson'],
 			Criterion: ['activity', 'lesson'],
 			StudentCriterionScore: ['activity', 'lesson'],
-			StudentCriterionPermission: ['criterion', 'activity', 'lesson'],
+			StudentCriterionPermission: ['activity', 'lesson'],
 			ReinforcementGradableItem: ['reinforcement'],
 			AttendanceRecord: ['session'],
 			PeriodReportSheetStudent: ['sheet'],
@@ -969,7 +983,7 @@ export class SyncService implements OnModuleInit {
 		const yearEnd = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
 
 		if (meta.name === 'ObservationDescargo') {
-			qb.innerJoin('e.observation', '_obsYear').andWhere(
+			qb.innerJoin('e.observacion', '_obsYear').andWhere(
 				'_obsYear.createdAt BETWEEN :yearStart AND :yearEnd',
 				{ yearStart, yearEnd },
 			);
@@ -1192,6 +1206,79 @@ export class SyncService implements OnModuleInit {
 				).toString('base64');
 			}
 
+			const rawFkMap = new Map<string, string>();
+			const collectIds = (
+				entityKey: string,
+				ids: Set<number>,
+			) => {
+				if (ids.size === 0) return null;
+				return this.dataSource
+					.getRepository(entityKey)
+					.createQueryBuilder('x')
+					.withDeleted()
+					.select(['x.id', 'x.syncUuid'])
+					.where('x.id IN (:...ids)', { ids: Array.from(ids) })
+					.getMany()
+					.then((list: any[]) => {
+						for (const item of list) {
+							if (item?.id && item?.syncUuid) {
+								rawFkMap.set(`${entityKey}:${item.id}`, item.syncUuid);
+							}
+						}
+					})
+					.catch(() => null);
+			};
+
+			if (rows.length > 0) {
+				const lookups: Array<Promise<any>> = [];
+				const batchIds: Record<string, Set<number>> = {};
+				const addId = (ent: string, rawVal: any) => {
+					const n = Number(rawVal);
+					if (!Number.isFinite(n) || n <= 0) return;
+					if (!batchIds[ent]) batchIds[ent] = new Set<number>();
+					batchIds[ent].add(n);
+				};
+
+				if (meta.name === 'Grade' || meta.name === 'ReinforcementGradableItem') {
+					for (const r of rows as any[]) {
+						const gType = String(r?.gradableType || '').toLowerCase();
+						if (gType === 'quiz') addId('Quiz', r?.gradableId);
+						else if (gType === 'activity') addId('Activity', r?.gradableId);
+					}
+				} else if (meta.name === 'LessonItem') {
+					for (const r of rows as any[]) {
+						const cType = String(r?.contentType || '').toUpperCase();
+						if (cType === 'QUIZ') addId('Quiz', r?.contentId);
+						else if (cType === 'ACTIVITY') addId('Activity', r?.contentId);
+						else if (cType === 'MATERIAL') addId('Material', r?.contentId);
+					}
+				} else if (meta.name === 'PeriodReportUnlockGrant' || meta.name === 'PeriodReportAudit') {
+					for (const r of rows as any[]) {
+						addId('Course', r?.courseId);
+						addId('Period', r?.periodId);
+						addId('User', r?.studentId);
+					}
+				} else if (meta.name === 'StudentCriterionPermission') {
+					for (const r of rows as any[]) {
+						addId('User', r?.reviserId);
+						addId('User', r?.revisedId);
+					}
+				} else if (meta.name === 'FixedOrderGrant') {
+					for (const r of rows as any[]) {
+						addId('User', r?.userId);
+						addId('Quiz', r?.quizId);
+					}
+				}
+
+				for (const [ent, idSet] of Object.entries(batchIds)) {
+					const p = collectIds(ent, idSet);
+					if (p) lookups.push(p);
+				}
+				if (lookups.length > 0) {
+					await Promise.all(lookups);
+				}
+			}
+
 			for (const row of rows as any[]) {
 				const data: Record<string, any> = {};
 				const fkRefs: Record<string, SyncFkRef> = {};
@@ -1214,6 +1301,40 @@ export class SyncService implements OnModuleInit {
 							syncUuid: relObj.syncUuid,
 						};
 					}
+				}
+
+				const attachRawRef = (colName: string, targetEntity: string, rawVal: any) => {
+					const n = Number(rawVal);
+					if (!Number.isFinite(n) || n <= 0) return;
+					const su = rawFkMap.get(`${targetEntity}:${n}`);
+					if (su) {
+						fkRefs[`__raw_${colName}`] = { targetEntity, syncUuid: su };
+					}
+				};
+
+				if (
+					(meta.name === 'Grade' || meta.name === 'ReinforcementGradableItem') &&
+					row?.gradableId &&
+					row?.gradableType
+				) {
+					const gType = String(row.gradableType).toLowerCase();
+					const targetEnt = gType === 'quiz' ? 'Quiz' : 'Activity';
+					attachRawRef('gradableId', targetEnt, row.gradableId);
+				} else if (meta.name === 'LessonItem' && row?.contentId && row?.contentType) {
+					const cType = String(row.contentType).toUpperCase();
+					const targetEnt =
+						cType === 'QUIZ' ? 'Quiz' : cType === 'ACTIVITY' ? 'Activity' : 'Material';
+					attachRawRef('contentId', targetEnt, row.contentId);
+				} else if (meta.name === 'PeriodReportUnlockGrant' || meta.name === 'PeriodReportAudit') {
+					attachRawRef('courseId', 'Course', row?.courseId);
+					attachRawRef('periodId', 'Period', row?.periodId);
+					attachRawRef('studentId', 'User', row?.studentId);
+				} else if (meta.name === 'StudentCriterionPermission') {
+					attachRawRef('reviserId', 'User', row?.reviserId);
+					attachRawRef('revisedId', 'User', row?.revisedId);
+				} else if (meta.name === 'FixedOrderGrant') {
+					attachRawRef('userId', 'User', row?.userId);
+					attachRawRef('quizId', 'Quiz', row?.quizId);
 				}
 
 				items.push({
