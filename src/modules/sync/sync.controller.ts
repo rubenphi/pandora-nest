@@ -191,6 +191,7 @@ export class SyncController {
 			targetType: 'lan' | 'cloud';
 			direction?: 'both' | 'upload' | 'download';
 			includeFiles?: boolean;
+			includeDatabase?: boolean;
 			year?: number;
 			includeBase?: boolean;
 			mediaScope?: 'all' | 'my_load';
@@ -207,6 +208,7 @@ export class SyncController {
 			targetType: body.targetType || 'lan',
 			direction: body.direction || 'both',
 			includeFiles: body.includeFiles !== false,
+			includeDatabase: body.includeDatabase !== false,
 			year: body.year ? Number(body.year) : undefined,
 			includeBase: body.includeBase,
 			mediaScope: body.mediaScope,

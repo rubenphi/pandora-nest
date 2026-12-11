@@ -2157,7 +2157,18 @@ export class SyncService implements OnModuleInit {
 				{ headers },
 			).catch(() => null);
 
-			if (manifestResp && manifestResp.ok) {
+			if (manifestResp && !manifestResp.ok && manifestResp.status !== 404) {
+				throw new BadRequestException(
+					`Error consultando lista de archivos (${manifestResp.status})`,
+				);
+			}
+			if (!manifestResp) {
+				throw new BadRequestException(
+					'No se pudo conectar para consultar la lista de archivos',
+				);
+			}
+
+			if (manifestResp.ok) {
 				const manifestData: any = await manifestResp.json();
 				const remoteFiles: Array<{
 					sha256: string;
@@ -2182,6 +2193,8 @@ export class SyncService implements OnModuleInit {
 
 				const totalToDownload = toDownload.length;
 				let processed = 0;
+				let rateOrAuthError: number | null = null;
+				const downloadedHashes: string[] = [];
 				params.onProgress?.(0, totalToDownload);
 
 				if (totalToDownload > 0) {
@@ -2189,7 +2202,7 @@ export class SyncService implements OnModuleInit {
 					const workerCount = Math.min(3, totalToDownload);
 					const runWorker = async () => {
 						while (nextIdx < totalToDownload) {
-							if (params.shouldCancel?.()) return;
+							if (params.shouldCancel?.() || rateOrAuthError) return;
 							const item = toDownload[nextIdx++];
 							if (!item) continue;
 							const safeRel = normalize(item.relativePath)
@@ -2210,11 +2223,20 @@ export class SyncService implements OnModuleInit {
 									},
 								).catch(() => null);
 
+								if (
+									fileResp &&
+									(fileResp.status === 401 || fileResp.status === 429)
+								) {
+									rateOrAuthError = fileResp.status;
+									return;
+								}
+
 								if (fileResp && fileResp.ok) {
 									const arrayBuf = await fileResp.arrayBuffer();
 									const dir = dirname(localPath);
 									if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 									writeFileSync(localPath, Buffer.from(arrayBuf));
+									downloadedHashes.push(item.sha256);
 									downloaded++;
 								}
 							} catch (_) {
@@ -2234,7 +2256,25 @@ export class SyncService implements OnModuleInit {
 					);
 				}
 
+				if (rateOrAuthError) {
+					throw new BadRequestException(
+						`Error descargando archivos (${rateOrAuthError})`,
+					);
+				}
+
 				await this.indexLocalUploads(params.instituteId);
+				if (downloadedHashes.length > 0) {
+					for (let hOff = 0; hOff < downloadedHashes.length; hOff += 200) {
+						const hSlice = downloadedHashes.slice(hOff, hOff + 200);
+						await this.fileManifestRepo
+							.createQueryBuilder()
+							.update(SyncFileManifest)
+							.set({ uploadedToTarget: true })
+							.where('sha256 IN (:...hashes)', { hashes: hSlice })
+							.execute()
+							.catch(() => null);
+					}
+				}
 				return { step: 'download_files', downloaded, total: totalToDownload };
 			}
 
@@ -2429,6 +2469,7 @@ export class SyncService implements OnModuleInit {
 		targetType: 'lan' | 'cloud';
 		direction?: 'both' | 'upload' | 'download';
 		includeFiles?: boolean;
+		includeDatabase?: boolean;
 		year?: number;
 		includeBase?: boolean;
 		mediaScope?: 'all' | 'my_load';
@@ -2471,6 +2512,7 @@ export class SyncService implements OnModuleInit {
 		targetType: 'lan' | 'cloud';
 		direction?: 'both' | 'upload' | 'download';
 		includeFiles?: boolean;
+		includeDatabase?: boolean;
 		year?: number;
 		includeBase?: boolean;
 		mediaScope?: 'all' | 'my_load';
@@ -2481,20 +2523,23 @@ export class SyncService implements OnModuleInit {
 	}) {
 		const direction = params.direction || 'both';
 		const includeFiles = params.includeFiles !== false;
+		const includeDatabase = params.includeDatabase !== false;
 
 		const steps: Array<{
 			key: 'push' | 'pull' | 'upload_files' | 'download_files';
 			label: string;
 		}> = [];
 		// Subir primero (push) para proteger cambios locales recientes antes del pull
-		if (direction === 'upload' || direction === 'both') {
-			steps.push({ key: 'push', label: 'Enviando tus notas y registros...' });
-		}
-		if (direction === 'download' || direction === 'both') {
-			steps.push({
-				key: 'pull',
-				label: 'Descargando notas y registros nuevos...',
-			});
+		if (includeDatabase) {
+			if (direction === 'upload' || direction === 'both') {
+				steps.push({ key: 'push', label: 'Enviando tus notas y registros...' });
+			}
+			if (direction === 'download' || direction === 'both') {
+				steps.push({
+					key: 'pull',
+					label: 'Descargando notas y registros nuevos...',
+				});
+			}
 		}
 		if (includeFiles) {
 			if (direction === 'upload' || direction === 'both') {

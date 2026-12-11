@@ -102,6 +102,27 @@ export class FilesService {
 						const dir = dirname(localPath);
 						if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 						writeFileSync(localPath, buf);
+						if (this.dataSource) {
+							const sha256 = createHash('sha256').update(buf).digest('hex');
+							const repo = this.dataSource.getRepository(SyncFileManifest);
+							const existing = await repo.findOne({ where: { sha256 } }).catch(() => null);
+							if (existing) {
+								await repo.update(existing.id, { uploadedToTarget: true }).catch(() => null);
+							} else {
+								await repo
+									.save(
+										repo.create({
+											sha256,
+											relativePath: safeRel,
+											filename: basename(safeRel),
+											mimeType: 'application/octet-stream',
+											size: buf.length,
+											uploadedToTarget: true,
+										}),
+									)
+									.catch(() => null);
+							}
+						}
 						return true;
 					} catch (_) {
 						// Intentar siguiente destino si el actual no responde
