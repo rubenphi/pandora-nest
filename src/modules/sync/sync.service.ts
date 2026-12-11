@@ -1529,6 +1529,25 @@ export class SyncService implements OnModuleInit {
 			(m) => m.relativePath && !m.relativePath.startsWith('informes/'),
 		);
 
+		if (this.cloudStorage.isGcsEnabled() && candidates.length > 0) {
+			const verified: SyncFileManifest[] = [];
+			let idx = 0;
+			const workers = Math.min(15, candidates.length);
+			const runCheck = async () => {
+				while (idx < candidates.length) {
+					const item = candidates[idx++];
+					if (!item) continue;
+					try {
+						if (await this.cloudStorage.exists(item.relativePath)) {
+							verified.push(item);
+						}
+					} catch (_) {}
+				}
+			};
+			await Promise.all(Array.from({ length: workers }, () => runCheck()));
+			candidates = verified;
+		}
+
 		if (scope === 'my_load') {
 			const allowedCorpus = await this.buildUserMediaCorpus(
 				instituteId,
