@@ -19,7 +19,7 @@ interface RateEntry {
 export class SyncAuthGuard extends JwtAuthGuard {
 	private static readonly ipTracker = new Map<string, RateEntry>();
 	private static readonly WINDOW_MS = 60_000;
-	private static readonly MAX_REQ_PER_MIN = 180;
+	private static readonly MAX_REQ_PER_MIN = 2000;
 	private static readonly MAX_FAILED_KEY_ATTEMPTS = 10;
 	private static readonly BLOCK_DURATION_MS = 5 * 60_000;
 
