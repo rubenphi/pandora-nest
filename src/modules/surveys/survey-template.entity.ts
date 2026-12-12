@@ -29,6 +29,21 @@ export class SurveyTemplate {
 	@Column({ default: true })
 	active: boolean;
 
+	@Column({ type: 'varchar', length: 24, default: 'private' })
+	visibility: 'private' | 'teachers' | 'institutional';
+
+	@Column({ default: false })
+	allowCollaboratorsEdit: boolean;
+
+	@Column({ type: 'integer', nullable: true })
+	createdById?: number | null;
+
+	@Column({ type: 'varchar', length: 120, nullable: true })
+	createdByName?: string | null;
+
+	@Column({ type: 'integer', nullable: true })
+	instituteId?: number | null;
+
 	@CreateDateColumn()
 	createdAt: Date;
 

@@ -28,6 +28,12 @@ export class SurveySession {
 	@Column({ type: 'date', nullable: true })
 	sessionDate?: string;
 
+	@Column({ type: 'integer', nullable: true })
+	createdById?: number | null;
+
+	@Column({ type: 'integer', nullable: true })
+	instituteId?: number | null;
+
 	@CreateDateColumn()
 	createdAt: Date;
 

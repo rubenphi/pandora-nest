@@ -51,6 +51,7 @@ import { AddCandidatePartyColumns1796700000000 } from './database/migrations/179
 import { AddSyncMetadataColumns1796800000000 } from './database/migrations/1796800000000-AddSyncMetadataColumns';
 import { EnsureSyncInfraTables1796800000001 } from './database/migrations/1796800000001-EnsureSyncInfraTables';
 import { AddInstituteIdToSyncFileManifest1796800000002 } from './database/migrations/1796800000002-AddInstituteIdToSyncFileManifest';
+import { AddSurveyVisibilityAndOwnership1796900000000 } from './database/migrations/1796900000000-AddSurveyVisibilityAndOwnership';
 
 @Module({
 	imports: [
@@ -98,6 +99,7 @@ import { AddInstituteIdToSyncFileManifest1796800000002 } from './database/migrat
 							AddSyncMetadataColumns1796800000000,
 							EnsureSyncInfraTables1796800000001,
 							AddInstituteIdToSyncFileManifest1796800000002,
+							AddSurveyVisibilityAndOwnership1796900000000,
 						],
 						migrationsRun: true,
 					};
@@ -132,6 +134,7 @@ import { AddInstituteIdToSyncFileManifest1796800000002 } from './database/migrat
 						AddSyncMetadataColumns1796800000000,
 						EnsureSyncInfraTables1796800000001,
 						AddInstituteIdToSyncFileManifest1796800000002,
+						AddSurveyVisibilityAndOwnership1796900000000,
 					],
 					migrationsRun: true,
 					retryAttempts: 3,

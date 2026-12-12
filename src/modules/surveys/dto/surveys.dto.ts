@@ -1,5 +1,6 @@
 import {
 	IsBoolean,
+	IsIn,
 	IsNotEmpty,
 	IsNumber,
 	IsObject,
@@ -37,6 +38,16 @@ export class CreateSurveyTemplateDto {
 	})
 	@IsObject()
 	questionsConfig: Record<string, any>;
+
+	@ApiProperty({ required: false, enum: ['private', 'teachers', 'institutional'] })
+	@IsOptional()
+	@IsIn(['private', 'teachers', 'institutional'])
+	visibility?: 'private' | 'teachers' | 'institutional';
+
+	@ApiProperty({ required: false, default: false })
+	@IsOptional()
+	@IsBoolean()
+	allowCollaboratorsEdit?: boolean;
 }
 
 export class UpdateSurveyTemplateDto {
@@ -61,6 +72,16 @@ export class UpdateSurveyTemplateDto {
 	@IsOptional()
 	@IsBoolean()
 	active?: boolean;
+
+	@ApiProperty({ required: false, enum: ['private', 'teachers', 'institutional'] })
+	@IsOptional()
+	@IsIn(['private', 'teachers', 'institutional'])
+	visibility?: 'private' | 'teachers' | 'institutional';
+
+	@ApiProperty({ required: false })
+	@IsOptional()
+	@IsBoolean()
+	allowCollaboratorsEdit?: boolean;
 }
 
 export class QuerySurveyTemplateDto {
@@ -73,6 +94,16 @@ export class QuerySurveyTemplateDto {
 	@IsOptional()
 	@IsBoolean()
 	active?: boolean;
+
+	@ApiProperty({ required: false, enum: ['private', 'teachers', 'institutional'] })
+	@IsOptional()
+	@IsIn(['private', 'teachers', 'institutional'])
+	visibility?: 'private' | 'teachers' | 'institutional';
+
+	@ApiProperty({ required: false })
+	@IsOptional()
+	@IsBoolean()
+	allowCollaboratorsEdit?: boolean;
 }
 
 // ─── Survey Response DTOs ───────────────────────────────────────────────

@@ -7,7 +7,6 @@ import {
 	Patch,
 	Post,
 	Query,
-	UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { SurveysService } from './surveys.service';
@@ -24,7 +23,6 @@ import {
 import { Auth, User } from 'src/common/decorators';
 import { User as UserEntity } from '../users/user.entity';
 import { Roles, Role } from '../auth/roles.decorator';
-import { OptionalJwtAuthGuard } from '../auth/guards';
 
 @ApiTags('surveys')
 @Controller('surveys')
@@ -33,7 +31,7 @@ export class SurveysController {
 
 	// ─── Templates ─────────────────────────────────────────────────────
 
-	@Roles(Role.Admin, Role.Director, Role.Coordinator)
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
 	@Auth()
 	@Post('templates')
 	@ApiOperation({ summary: 'Create a new survey template' })
@@ -43,25 +41,30 @@ export class SurveysController {
 		@Body() dto: CreateSurveyTemplateDto,
 		@User() user: UserEntity,
 	) {
-		return this.surveysService.createTemplate(dto);
+		return this.surveysService.createTemplate(dto, user);
 	}
 
-	@UseGuards(OptionalJwtAuthGuard)
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
+	@Auth()
 	@Get('templates')
-	@ApiOperation({ summary: 'Get all survey templates' })
-	findAllTemplates(@Query() query: QuerySurveyTemplateDto) {
-		return this.surveysService.findAllTemplates(query);
+	@ApiOperation({ summary: 'Get all visible survey templates' })
+	findAllTemplates(
+		@Query() query: QuerySurveyTemplateDto,
+		@User() user: UserEntity,
+	) {
+		return this.surveysService.findAllTemplates(query, user);
 	}
 
-	@UseGuards(OptionalJwtAuthGuard)
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
+	@Auth()
 	@Get('templates/:id')
 	@ApiOperation({ summary: 'Get a survey template by id' })
 	@ApiResponse({ status: 404, description: 'Template not found.' })
-	findTemplateById(@Param('id') id: number) {
-		return this.surveysService.findTemplateById(id);
+	findTemplateById(@Param('id') id: number, @User() user: UserEntity) {
+		return this.surveysService.findTemplateById(id, user);
 	}
 
-	@Roles(Role.Admin, Role.Director, Role.Coordinator)
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
 	@Auth()
 	@Patch('templates/:id')
 	@ApiOperation({ summary: 'Update a survey template' })
@@ -71,16 +74,16 @@ export class SurveysController {
 		@Body() dto: UpdateSurveyTemplateDto,
 		@User() user: UserEntity,
 	) {
-		return this.surveysService.updateTemplate(id, dto);
+		return this.surveysService.updateTemplate(id, dto, user);
 	}
 
-	@Roles(Role.Admin, Role.Director)
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
 	@Auth()
 	@Delete('templates/:id')
 	@ApiOperation({ summary: 'Delete a survey template' })
 	@ApiResponse({ status: 404, description: 'Template not found.' })
 	removeTemplate(@Param('id') id: number, @User() user: UserEntity) {
-		return this.surveysService.removeTemplate(id);
+		return this.surveysService.removeTemplate(id, user);
 	}
 
 	// ─── Sessions ────────────────────────────────────────────────────────
@@ -92,30 +95,43 @@ export class SurveysController {
 	@ApiResponse({ status: 201, description: 'Session created.' })
 	createSession(
 		@Body() dto: CreateSurveySessionDto,
+		@User() user: UserEntity,
 	) {
-		return this.surveysService.createSession(dto);
+		return this.surveysService.createSession(dto, user);
 	}
 
-	@UseGuards(OptionalJwtAuthGuard)
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
+	@Auth()
 	@Get('sessions')
 	@ApiOperation({ summary: 'Get survey sessions (optionally filtered)' })
-	findAllSessions(@Query() query: QuerySurveySessionDto) {
-		return this.surveysService.findAllSessions(query);
+	findAllSessions(
+		@Query() query: QuerySurveySessionDto,
+		@User() user: UserEntity,
+	) {
+		return this.surveysService.findAllSessions(query, user);
 	}
 
-	@UseGuards(OptionalJwtAuthGuard)
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
+	@Auth()
 	@Get('sessions/by-template/:templateId')
 	@ApiOperation({ summary: 'Get survey sessions by template id' })
-	findSessionsByTemplateId(@Param('templateId') templateId: number) {
-		return this.surveysService.findAllSessions({ templateId: Number(templateId) });
+	findSessionsByTemplateId(
+		@Param('templateId') templateId: number,
+		@User() user: UserEntity,
+	) {
+		return this.surveysService.findAllSessions(
+			{ templateId: Number(templateId) },
+			user,
+		);
 	}
 
-	@UseGuards(OptionalJwtAuthGuard)
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
+	@Auth()
 	@Get('sessions/:id')
 	@ApiOperation({ summary: 'Get a survey session by id' })
 	@ApiResponse({ status: 404, description: 'Session not found.' })
-	findSessionById(@Param('id') id: number) {
-		return this.surveysService.findSessionById(id);
+	findSessionById(@Param('id') id: number, @User() user: UserEntity) {
+		return this.surveysService.findSessionById(id, user);
 	}
 
 	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
@@ -127,12 +143,14 @@ export class SurveysController {
 	updateSession(
 		@Param('id') id: number,
 		@Body() dto: UpdateSurveySessionDto,
+		@User() user: UserEntity,
 	) {
-		return this.surveysService.updateSession(id, dto);
+		return this.surveysService.updateSession(id, dto, user);
 	}
 
 	// ─── Responses ──────────────────────────────────────────────────────
 
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
 	@Auth()
 	@Post('responses')
 	@ApiOperation({ summary: 'Submit a survey response' })
@@ -142,30 +160,36 @@ export class SurveysController {
 		@Body() dto: CreateSurveyResponseDto,
 		@User() user: UserEntity,
 	) {
-		return this.surveysService.createResponse(dto);
+		return this.surveysService.createResponse(dto, user);
 	}
 
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
 	@Auth()
 	@Get('responses')
 	@ApiOperation({ summary: 'Get survey responses (optionally filtered)' })
-	findAllResponses(@Query() query: QuerySurveyResponseDto) {
-		return this.surveysService.findAllResponses(query);
+	findAllResponses(
+		@Query() query: QuerySurveyResponseDto,
+		@User() user: UserEntity,
+	) {
+		return this.surveysService.findAllResponses(query, user);
 	}
 
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
 	@Auth()
 	@Get('responses/:id')
 	@ApiOperation({ summary: 'Get a survey response by id' })
 	@ApiResponse({ status: 404, description: 'Response not found.' })
-	findResponseById(@Param('id') id: number) {
-		return this.surveysService.findResponseById(id);
+	findResponseById(@Param('id') id: number, @User() user: UserEntity) {
+		return this.surveysService.findResponseById(id, user);
 	}
 
+	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
 	@Auth()
 	@Delete('responses/:id')
 	@ApiOperation({ summary: 'Delete a survey response by id' })
 	@ApiResponse({ status: 200, description: 'Response deleted.' })
 	@ApiResponse({ status: 404, description: 'Response not found.' })
-	removeResponse(@Param('id') id: number) {
-		return this.surveysService.removeResponse(id);
+	removeResponse(@Param('id') id: number, @User() user: UserEntity) {
+		return this.surveysService.removeResponse(id, user);
 	}
 }
