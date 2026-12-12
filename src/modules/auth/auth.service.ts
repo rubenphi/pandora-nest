@@ -200,6 +200,7 @@ export class AuthService {
 
 		const instRepo = this.dataSource.getRepository(Institute);
 		const courseRepo = this.dataSource.getRepository(Course);
+		const periodRepo = this.dataSource.getRepository(Period);
 
 		const targetInstitute = await instRepo.findOne({
 			where: { id: resolvedId },
@@ -213,10 +214,16 @@ export class AuthService {
 				? { sub: freshUser.id }
 				: { sub: freshUser.id, instituteId: resolvedId };
 
-		const courses = await courseRepo.find({
-			where: { institute: { id: resolvedId }, exist: true },
-			relations: ['courseAreas', 'courseAreas.area'],
-		});
+		const [courses, periods] = await Promise.all([
+			courseRepo.find({
+				where: { institute: { id: resolvedId }, exist: true },
+				relations: ['courseAreas', 'courseAreas.area'],
+			}),
+			periodRepo.find({
+				where: { institute: { id: resolvedId }, exist: true },
+				order: { id: 'ASC' },
+			}),
+		]);
 
 		return {
 			accessToken: this.jwtservice.sign(payload),
@@ -230,6 +237,10 @@ export class AuthService {
 				id: c.id,
 				name: c.name,
 				courseAreas: c.courseAreas || [],
+			})),
+			periods: periods.map((p) => ({
+				id: p.id,
+				name: p.name,
 			})),
 			isDefaultInstitute: Boolean(homeInstituteId && resolvedId === homeInstituteId),
 		};

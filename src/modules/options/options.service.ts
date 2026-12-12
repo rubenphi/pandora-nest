@@ -13,7 +13,7 @@ import { Question } from '../questions/question.entity';
 import { Answer } from '../answers/answer.entity';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
-import { isGlobalAdmin } from '../../common/utils/tenant.util';
+import { isGlobalAdmin, isSuperAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { ApiBody } from '@nestjs/swagger';
 
@@ -59,7 +59,7 @@ export class OptionsService {
 			.catch(() => {
 				throw new NotFoundException('Option not found');
 			});
-		if (user.institute.id !== option.institute.id) {
+		if (!isSuperAdmin(user) && user.institute.id !== option.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this option');
 		}
 		return option;
@@ -81,7 +81,7 @@ export class OptionsService {
 			);
 		}
 
-		if (user.institute.id !== optionsDto[0].instituteId) {
+		if (!isSuperAdmin(user) && user.institute.id !== optionsDto[0].instituteId) {
 			throw new ForbiddenException('You are not allowed to create this option');
 		}
 
@@ -255,7 +255,7 @@ export class OptionsService {
 			.catch(() => {
 				throw new NotFoundException('Option not found');
 			});
-		if (user.institute.id !== option.institute.id) {
+		if (!isSuperAdmin(user) && user.institute.id !== option.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this option');
 		}
 		return option.answers;

@@ -293,7 +293,7 @@ export class QuestionsService {
 			.catch(() => {
 				throw new NotFoundException('Question not found');
 			});
-		if (user.institute.id !== question.institute.id) {
+		if (!isGlobalAdmin(user) && user.institute.id !== question.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this question');
 		}
 		await this.courseAccessService.assertQuestionAccess(id, user);

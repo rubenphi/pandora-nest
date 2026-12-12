@@ -221,6 +221,7 @@ export class ObservationsService {
 				throw new ForbiddenException('No puedes ver esta observación');
 			}
 		} else if (
+			user.rol !== Role.SuperAdmin &&
 			user.institute?.id &&
 			observation.curso?.institute?.id !== user.institute.id
 		) {

@@ -122,7 +122,7 @@ export class AnswersService {
 			.catch(() => {
 				throw new NotFoundException('Answer not found');
 			});
-		if (answer.institute.id !== user.institute.id) {
+		if (!isGlobalAdmin(user) && answer.institute.id !== user.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this answer');
 		}
 		return answer;

@@ -11,7 +11,7 @@ import { Lesson } from '../lessons/lesson.entity';
 import { CreateAreaDto, UpdateAreaDto, QueryAreaDto } from './dto';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
-import { isGlobalAdmin } from '../../common/utils/tenant.util';
+import { isGlobalAdmin, isSuperAdmin } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 
 @Injectable()
@@ -125,7 +125,7 @@ export class AreasService {
 			.catch(() => {
 				throw new NotFoundException('Area not found');
 			});
-		if (user.institute.id !== area.institute.id) {
+		if (!isSuperAdmin(user) && user.institute.id !== area.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to view the lessons of this area',
 			);

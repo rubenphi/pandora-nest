@@ -15,7 +15,7 @@ import { Course } from '../courses/course.entity';
 import { Area } from '../areas/area.entity';
 import { Institute } from '../institutes/institute.entity';
 import { User } from '../users/user.entity';
-import { isGlobalAdmin, resolveUserInstituteId } from '../../common/utils/tenant.util';
+import { isGlobalAdmin, isSuperAdmin, resolveUserInstituteId } from '../../common/utils/tenant.util';
 import { Role } from '../auth/roles.decorator';
 import { Period } from '../periods/period.entity';
 import { ActivitiesService } from '../activities/activities.service';
@@ -139,7 +139,7 @@ export class LessonsService {
 				throw new NotFoundException('Lesson not found');
 			});
 
-		if (user.institute.id !== lesson.institute.id) {
+		if (!isSuperAdmin(user) && user.institute.id !== lesson.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this lesson');
 		}
 		await this.courseAccessService.assertCourseAccess(lesson.course?.id, user);
@@ -172,7 +172,7 @@ export class LessonsService {
 	}
 
 	async createLesson(lessonDto: CreateLessonDto, user: User): Promise<Lesson> {
-		if (user.institute.id !== lessonDto.instituteId) {
+		if (!isSuperAdmin(user) && user.institute.id !== lessonDto.instituteId) {
 			throw new ForbiddenException(
 				'You are not allowed to create a lesson for this institute',
 			);
@@ -224,7 +224,7 @@ export class LessonsService {
 		lessonDto: UpdateLessonDto,
 		user: User,
 	): Promise<Lesson> {
-		if (user.institute.id !== lessonDto.instituteId) {
+		if (!isSuperAdmin(user) && user.institute.id !== lessonDto.instituteId) {
 			throw new ForbiddenException('You are not allowed to update this lesson');
 		}
 
@@ -290,7 +290,7 @@ export class LessonsService {
 					'The lesson you want to delete does not exist',
 				);
 			});
-		if (user.institute.id !== lesson.institute.id) {
+		if (!isSuperAdmin(user) && user.institute.id !== lesson.institute.id) {
 			throw new ForbiddenException('You are not allowed to delete this lesson');
 		}
 		if (!isGlobalAdmin(user) && user.id !== lesson.author.id) {
@@ -315,7 +315,7 @@ export class LessonsService {
 				throw new NotFoundException('Lesson not found');
 			});
 
-		if (user.institute.id !== lesson.institute.id) {
+		if (!isSuperAdmin(user) && user.institute.id !== lesson.institute.id) {
 			throw new ForbiddenException(
 				'You are not allowed to see quizzes from this lesson',
 			);

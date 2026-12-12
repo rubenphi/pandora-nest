@@ -20,7 +20,7 @@ import {
 
 import { Quiz } from './quiz.entity';
 import { QuizScan } from './quiz-scan.entity';
-import { isGlobalAdmin } from '../../common/utils/tenant.util';
+import { isGlobalAdmin, isSuperAdmin } from '../../common/utils/tenant.util';
 import { FilesService } from '../files/files.service';
 import {
 	CreateQuizDto,
@@ -147,7 +147,7 @@ export class QuizzesService {
 				throw new NotFoundException('Quiz not found');
 			});
 
-		if (user.institute.id !== quiz.lesson.institute.id) {
+		if (!isSuperAdmin(user) && user.institute.id !== quiz.lesson.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this quiz');
 		}
 		await this.courseAccessService.assertQuizAccess(id, user);
@@ -161,7 +161,7 @@ export class QuizzesService {
 
 	// Replicating createLesson as createQuiz
 	async createQuiz(quizDto: CreateQuizDto, user: User): Promise<Quiz> {
-		if (user.institute.id !== quizDto.instituteId) {
+		if (!isSuperAdmin(user) && user.institute.id !== quizDto.instituteId) {
 			throw new ForbiddenException(
 				'You are not allowed to create a quiz for this institute',
 			);
@@ -198,7 +198,7 @@ export class QuizzesService {
 		quizDto: UpdateQuizDto,
 		user: User,
 	): Promise<Quiz> {
-		if (user.institute.id !== quizDto.instituteId) {
+		if (!isSuperAdmin(user) && user.institute.id !== quizDto.instituteId) {
 			throw new ForbiddenException('You are not allowed to update this quiz');
 		}
 
@@ -245,7 +245,7 @@ export class QuizzesService {
 					'The quiz you want to delete does not exist',
 				);
 			});
-		if (user.institute.id !== quiz.lesson.institute.id) {
+		if (!isSuperAdmin(user) && user.institute.id !== quiz.lesson.institute.id) {
 			throw new ForbiddenException('You are not allowed to delete this quiz');
 		}
 		this.quizRepository.remove(quiz);
@@ -272,7 +272,7 @@ export class QuizzesService {
 			.catch(() => {
 				throw new NotFoundException('Quiz not found');
 			});
-		if (user.institute.id !== quiz.institute.id) {
+		if (!isSuperAdmin(user) && user.institute.id !== quiz.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this quiz');
 		}
 		await this.courseAccessService.assertQuizAccess(id, user);
@@ -317,7 +317,7 @@ export class QuizzesService {
 			.catch(() => {
 				throw new NotFoundException('Quiz not found');
 			});
-		if (user.institute.id !== quiz.institute.id) {
+		if (!isSuperAdmin(user) && user.institute.id !== quiz.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this quiz');
 		}
 		await this.courseAccessService.assertQuizAccess(id, user);
@@ -544,7 +544,7 @@ export class QuizzesService {
 			.catch(() => {
 				throw new NotFoundException('Quiz not found');
 			});
-		if (user.institute.id !== quiz.institute.id) {
+		if (!isSuperAdmin(user) && user.institute.id !== quiz.institute.id) {
 			throw new ForbiddenException('You are not allowed to see this quiz');
 		}
 		await this.courseAccessService.assertQuizAccess(id, user);
