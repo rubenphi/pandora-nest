@@ -33,6 +33,10 @@ import {
 	DEFAULT_DOCUMENT_TYPE,
 	normalizeDocumentType,
 } from '../../common/vars/document-types';
+import {
+	allocateNextMarkerCode,
+	isStudentRole,
+} from './marker-code.util';
 
 @Injectable()
 export class UsersService {
@@ -212,6 +216,12 @@ export class UsersService {
 		// no queda quemado.
 		const returnUser = await this.userRepository.manager.transaction(
 			async (manager: EntityManager) => {
+				if (isStudentRole(userRole) && institute?.id && !user.markerCode) {
+					user.markerCode = await allocateNextMarkerCode(
+						manager,
+						institute.id,
+					);
+				}
 				const saved = await manager.getRepository(User).save(user);
 				if (dtoInvitacion) {
 					await this.invitationsService.consumeOrFail(
@@ -235,6 +245,7 @@ export class UsersService {
 		for (const userItemDto of createBulkUserDto.users) {
 			let targetUser = await this.userRepository.findOne({
 				where: { code: userItemDto.code },
+				relations: ['institute'],
 			});
 
 			if (targetUser) {
@@ -268,6 +279,19 @@ export class UsersService {
 					targetUser.documentType = normalizeDocumentType(userItemDto.documentType);
 				} else if (!targetUser.documentType) {
 					targetUser.documentType = DEFAULT_DOCUMENT_TYPE;
+				}
+
+				if (
+					isStudentRole(targetUser.rol) &&
+					!targetUser.markerCode &&
+					(targetUser.institute?.id || userLoged?.institute?.id)
+				) {
+					const instId =
+						targetUser.institute?.id || userLoged?.institute?.id;
+					targetUser.markerCode = await allocateNextMarkerCode(
+						this.userRepository.manager,
+						instId!,
+					);
 				}
 
 				targetUser = await this.userRepository.save(targetUser);
@@ -307,7 +331,20 @@ export class UsersService {
 				// Now handle systemRol for the bulk user
 				if (targetUser) {
 					targetUser.rol = userItemDto.systemRol;
-					targetUser = await this.userRepository.save(targetUser);
+					if (
+					isStudentRole(targetUser.rol) &&
+					!targetUser.markerCode &&
+					(targetUser.institute?.id || userLoged?.institute?.id)
+				) {
+					const instId =
+						targetUser.institute?.id || userLoged?.institute?.id;
+					targetUser.markerCode = await allocateNextMarkerCode(
+						this.userRepository.manager,
+						instId!,
+					);
+				}
+
+				targetUser = await this.userRepository.save(targetUser);
 				}
 			}
 
@@ -467,9 +504,23 @@ export class UsersService {
 
 		if (institute) {
 			userToUpdate.institute = institute;
+			userToUpdate.markerCode = null;
 		}
 		const returnUser = await this.userRepository.manager.transaction(
 			async (manager: EntityManager) => {
+				if (isStudentRole(userToUpdate.rol) && !userToUpdate.markerCode) {
+					const existing = await manager.getRepository(User).findOne({
+						where: { id },
+						relations: ['institute'],
+					});
+					const instId = institute?.id || existing?.institute?.id;
+					if (instId) {
+						userToUpdate.markerCode = await allocateNextMarkerCode(
+							manager,
+							instId,
+						);
+					}
+				}
 				const saved = await manager.getRepository(User).save(userToUpdate);
 				if (dtoInvitacion) {
 					await this.invitationsService.consumeOrFail(

@@ -7,6 +7,10 @@ import { Role } from '../modules/auth/roles.decorator';
 import { SurveyTemplate } from '../modules/surveys/survey-template.entity';
 import { compare, hash } from 'bcryptjs';
 import { DEFAULT_DOCUMENT_TYPE } from '../common/vars/document-types';
+import {
+	MAX_MARKER_CODE,
+	releaseGraduatedMarkerCodes,
+} from '../modules/users/marker-code.util';
 
 @Injectable()
 export class AppInitializerService implements OnApplicationBootstrap {
@@ -154,6 +158,12 @@ export class AppInitializerService implements OnApplicationBootstrap {
 		}
 
 		try {
+			await this.ensureUserMarkerCodeColumn();
+		} catch (error) {
+			this.logger.warn('No se pudo verificar la columna user.markerCode:', error);
+		}
+
+		try {
 			await this.ensurePeriodReportSheetStudentJudgmentCode();
 		} catch (error) {
 			this.logger.warn('No se pudo verificar la columna period_report_sheet_student.judgmentCode:', error);
@@ -196,6 +206,121 @@ export class AppInitializerService implements OnApplicationBootstrap {
 		} finally {
 			await queryRunner.release();
 		}
+	}
+
+	/**
+	 * Garantiza la columna `user.markerCode`, su índice único por institución,
+	 * libera códigos de egresados y asigna códigos a estudiantes existentes.
+	 * Idempotente y compatible con PostgreSQL y SQLite.
+	 */
+	private async ensureUserMarkerCodeColumn() {
+		const queryRunner = this.dataSource.createQueryRunner();
+		await queryRunner.connect();
+		try {
+			const table = await queryRunner.getTable('user');
+			if (!table) return;
+
+			if (!table.findColumnByName('markerCode')) {
+				await queryRunner.query(
+					`ALTER TABLE "user" ADD COLUMN "markerCode" integer`,
+				);
+				this.logger.log('Columna user.markerCode agregada.');
+			}
+
+			await queryRunner.query(
+				`CREATE UNIQUE INDEX IF NOT EXISTS "IDX_user_institute_marker_code" ON "user" ("instituteId", "markerCode") WHERE "markerCode" IS NOT NULL`,
+			);
+		} finally {
+			await queryRunner.release();
+		}
+
+		await releaseGraduatedMarkerCodes(this.dataSource.manager);
+
+		// Backfill de estudiantes activos sin markerCode (preserva id <= 65280 si está libre)
+		const pendingRows: Array<{ id: number; instituteId: number }> =
+			await this.userRepository
+				.createQueryBuilder('u')
+				.select('u.id', 'id')
+				.addSelect('u.instituteId', 'instituteId')
+				.where('u.markerCode IS NULL')
+				.andWhere('u.instituteId IS NOT NULL')
+				.andWhere('u.rol IN (:...roles)', { roles: ['student', 'user'] })
+				.orderBy('u.instituteId', 'ASC')
+				.addOrderBy('u.id', 'ASC')
+				.getRawMany();
+
+		if (pendingRows.length === 0) return;
+
+		const usedByInstitute = new Map<number, { used: Set<number>; max: number }>();
+		const existingRows: Array<{ instituteId: number; markerCode: number }> =
+			await this.userRepository
+				.createQueryBuilder('u')
+				.withDeleted()
+				.select('u.instituteId', 'instituteId')
+				.addSelect('u.markerCode', 'markerCode')
+				.where('u.instituteId IS NOT NULL')
+				.andWhere('u.markerCode IS NOT NULL')
+				.getRawMany();
+
+		for (const row of existingRows) {
+			const instId = Number(row.instituteId);
+			const code = Number(row.markerCode);
+			let entry = usedByInstitute.get(instId);
+			if (!entry) {
+				entry = { used: new Set<number>(), max: 0 };
+				usedByInstitute.set(instId, entry);
+			}
+			entry.used.add(code);
+			if (code > entry.max) entry.max = code;
+		}
+
+		await this.dataSource.transaction(async (manager) => {
+			for (const row of pendingRows) {
+				const userId = Number(row.id);
+				const instId = Number(row.instituteId);
+				let entry = usedByInstitute.get(instId);
+				if (!entry) {
+					entry = { used: new Set<number>(), max: 0 };
+					usedByInstitute.set(instId, entry);
+				}
+
+				let assigned: number | null = null;
+				if (userId >= 1 && userId <= MAX_MARKER_CODE && !entry.used.has(userId)) {
+					assigned = userId;
+				} else if (entry.max < MAX_MARKER_CODE) {
+					assigned = entry.max + 1;
+					while (assigned <= MAX_MARKER_CODE && entry.used.has(assigned)) {
+						assigned += 1;
+					}
+					if (assigned > MAX_MARKER_CODE) assigned = null;
+				}
+
+				if (assigned === null) {
+					for (let c = 1; c <= MAX_MARKER_CODE; c += 1) {
+						if (!entry.used.has(c)) {
+							assigned = c;
+							break;
+						}
+					}
+				}
+
+				if (assigned === null) continue;
+
+				entry.used.add(assigned);
+				if (assigned > entry.max) entry.max = assigned;
+
+				await manager
+					.createQueryBuilder()
+					.update(User)
+					.set({ markerCode: assigned })
+					.where('id = :id', { id: userId })
+					.execute();
+			}
+		});
+
+		this.logger.log(
+			`Backfill de markerCode completado para ${pendingRows.length} estudiantes.`,
+		);
 	}
 
 	private async ensurePeriodReportSheetStudentJudgmentCode() {

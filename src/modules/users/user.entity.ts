@@ -82,6 +82,10 @@ export class User {
 	@Column({ type: 'varchar', length: 64, nullable: true })
 	originDeviceId?: string;
 
+	/** Código local por institución para tarjetas marcadoras 6×6 (1..65280). */
+	@Column({ type: 'int', nullable: true })
+	markerCode?: number | null;
+
 	@DeleteDateColumn({ nullable: true })
 	deletedAt?: Date | null;
 }

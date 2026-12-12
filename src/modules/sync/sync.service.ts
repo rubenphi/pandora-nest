@@ -20,6 +20,10 @@ import {
 } from 'fs';
 import { basename, dirname, join, normalize, relative } from 'path';
 import {
+	allocateNextMarkerCode,
+	isStudentRole,
+} from '../users/marker-code.util';
+import {
 	DataSource,
 	EntityManager,
 	EntityMetadata,
@@ -1050,6 +1054,52 @@ export class SyncService implements OnModuleInit {
 
 		if (item.operation === 'DELETE' && !entityInstance.deletedAt) {
 			entityInstance.deletedAt = new Date();
+		}
+
+		if (meta.name === 'User') {
+			if (item.operation === 'DELETE') {
+				entityInstance.markerCode = null;
+			} else {
+				const resolvedInstId = Number(
+					entityInstance.institute?.id ??
+						entityInstance.instituteId ??
+						instituteId ??
+						0,
+				);
+				if (resolvedInstId > 0) {
+					if (
+						entityInstance.markerCode !== null &&
+						entityInstance.markerCode !== undefined
+					) {
+						const conflictQb = manager
+							.getRepository('User')
+							.createQueryBuilder('u')
+							.withDeleted()
+							.select('u.id', 'id')
+							.where('u.instituteId = :instId', { instId: resolvedInstId })
+							.andWhere('u.markerCode = :markerCode', {
+								markerCode: Number(entityInstance.markerCode),
+							});
+						if (existing?.id) {
+							conflictQb.andWhere('u.id != :existingId', {
+								existingId: existing.id,
+							});
+						}
+						const conflict = await conflictQb.getRawOne();
+						if (conflict) {
+							entityInstance.markerCode = await allocateNextMarkerCode(
+								manager,
+								resolvedInstId,
+							);
+						}
+					} else if (isStudentRole(entityInstance.rol)) {
+						entityInstance.markerCode = await allocateNextMarkerCode(
+							manager,
+							resolvedInstId,
+						);
+					}
+				}
+			}
 		}
 
 		return { entity: entityInstance, syncUuid, isNew: !existing };
