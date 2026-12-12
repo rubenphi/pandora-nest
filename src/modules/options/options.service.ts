@@ -127,7 +127,7 @@ export class OptionsService {
 		const question: Question = await this.questionRepository
 			.findOneOrFail({
 				where: { id: optionsDto[0].questionId },
-				relations: [],
+				relations: ['institute'],
 			})
 			.catch(() => {
 				throw new NotFoundException('Question not found');
