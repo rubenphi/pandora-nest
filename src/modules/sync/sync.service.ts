@@ -1,5 +1,6 @@
 import {
 	BadRequestException,
+	ForbiddenException,
 	Injectable,
 	Logger,
 	NotFoundException,
@@ -23,6 +24,7 @@ import {
 	EntityManager,
 	EntityMetadata,
 	IsNull,
+	LessThanOrEqual,
 	Repository,
 	SelectQueryBuilder,
 } from 'typeorm';
@@ -158,6 +160,253 @@ export class SyncService implements OnModuleInit {
 			pendingFilesCount,
 			states,
 		};
+	}
+
+	/**
+	 * Resuelve el instituteId efectivo en el servidor remoto/local a partir del usuario autenticado
+	 * o de los headers X-Institute-Uuid / X-User-Uuid cuando autentica con SYNC_API_KEY.
+	 * - Decisión 1A: Si la institución no existe en la nube y el dueño/director envía el lote de creación,
+	 *   provisiona automáticamente la institución en la nube con su propio ID autoincremental.
+	 * - Decisión 2B: Si el usuario fue creado en un servidor LAN y aún no existe en la nube,
+	 *   rechaza la sincronización con un mensaje claro para evitar datos huérfanos.
+	 */
+	public async resolveSyncInstituteId(
+		user: any,
+		options?: {
+			allowProvisionFromBatch?: SyncPushDto;
+			requireExisting?: boolean;
+			checkCloudUser?: boolean;
+		},
+	): Promise<number | null> {
+		if (user?.rol !== 'sync_client') {
+			const id = user?.institute?.id ? Number(user.institute.id) : null;
+			if (!id) {
+				throw new ForbiddenException(
+					'El usuario no tiene una institución asociada.',
+				);
+			}
+			return id;
+		}
+
+		const instUuid: string | undefined = user?._syncInstituteUuid;
+		const userSyncUuid: string | undefined = user?._syncUserUuid;
+		const syncTarget: string | undefined = user?._syncTarget;
+		const fallbackInstId = user?.institute?.id
+			? Number(user.institute.id)
+			: null;
+
+		const isCloudContext =
+			syncTarget === 'cloud' ||
+			(this.dataSource?.options?.type || 'sqlite').toLowerCase() !== 'sqlite';
+
+		// Clientes heredados sin X-Institute-Uuid
+		if (!instUuid) {
+			if (!fallbackInstId && options?.requireExisting) {
+				throw new ForbiddenException(
+					'No se pudo determinar la institución para sincronizar.',
+				);
+			}
+			return fallbackInstId;
+		}
+
+		const instRepo = this.dataSource.getRepository('Institute');
+		const existingInst: any = await instRepo
+			.createQueryBuilder('i')
+			.withDeleted()
+			.where('i.syncUuid = :su', { su: instUuid })
+			.getOne()
+			.catch(() => null);
+
+		if (existingInst) {
+			if (options?.checkCloudUser && isCloudContext && userSyncUuid) {
+				const userRepo = this.dataSource.getRepository('User');
+				const existingUser: any = await userRepo
+					.createQueryBuilder('u')
+					.withDeleted()
+					.leftJoinAndSelect('u.institute', 'inst')
+					.where('u.syncUuid = :su', { su: userSyncUuid })
+					.getOne()
+					.catch(() => null);
+
+				if (!existingUser) {
+					const instUserCount = await userRepo
+						.createQueryBuilder('u')
+						.withDeleted()
+						.innerJoin('u.institute', 'inst')
+						.where('inst.id = :instId', { instId: existingInst.id })
+						.getCount()
+						.catch(() => 1);
+					const batchUserItem = options?.allowProvisionFromBatch?.items?.find(
+						(it) =>
+							it?.entityName === 'User' &&
+							(it?.syncUuid === userSyncUuid ||
+								it?.data?.syncUuid === userSyncUuid),
+					);
+					const batchRol = String(
+						batchUserItem?.data?.rol || '',
+					).toLowerCase();
+					const canBootstrapOwner =
+						instUserCount === 0 &&
+						['director', 'admin', 'superadmin'].includes(batchRol);
+
+					if (!canBootstrapOwner) {
+						throw new ForbiddenException({
+							code: 'CLOUD_USER_NOT_SYNCED',
+							message:
+								'Tu cuenta fue creada en un servidor local (LAN) y aún no existe en la nube. Sincroniza primero con el servidor de tu institución o espera a que el administrador suba los datos a la nube.',
+						});
+					}
+				}
+				if (
+					existingUser.institute?.id &&
+					Number(existingUser.institute.id) !== Number(existingInst.id)
+				) {
+					throw new ForbiddenException(
+						'El usuario no pertenece a esta institución.',
+					);
+				}
+			}
+			return Number(existingInst.id);
+		}
+
+		// La institución aún no existe en este servidor (ej. primera subida de institución offline a la nube)
+		const batchItems = options?.allowProvisionFromBatch?.items;
+		if (Array.isArray(batchItems) && batchItems.length > 0) {
+			const instItem = batchItems.find(
+				(it) =>
+					it?.entityName === 'Institute' &&
+					(it?.syncUuid === instUuid || it?.data?.syncUuid === instUuid),
+			);
+
+			if (instItem) {
+				if (isCloudContext && userSyncUuid) {
+					const ownerUuid = instItem.fkRefs?.owner?.syncUuid;
+					const userItem = batchItems.find(
+						(it) =>
+							it?.entityName === 'User' &&
+							(it?.syncUuid === userSyncUuid ||
+								it?.data?.syncUuid === userSyncUuid),
+					);
+					const userRol = String(userItem?.data?.rol || '').toLowerCase();
+					const isOwnerOrDirector =
+						(ownerUuid && ownerUuid === userSyncUuid) ||
+						['director', 'admin', 'superadmin'].includes(userRol);
+
+					if (!isOwnerOrDirector) {
+						throw new ForbiddenException({
+							code: 'CLOUD_USER_NOT_SYNCED',
+							message:
+								'Tu institución y tu cuenta fueron creadas en una red local (LAN) y aún no han sido subidas a la nube. Sincroniza primero con el servidor de tu institución o espera a que el administrador suba los datos a la nube.',
+						});
+					}
+				}
+
+				const provisionedId = await runInsideSyncApply(async () => {
+					const meta = this.getEntityMetadataByName('Institute');
+					if (!meta) return null;
+					const validCols = new Set(
+						meta.columns.filter((c) => !c.isPrimary).map((c) => c.propertyName),
+					);
+					const newInst = instRepo.create() as Record<string, any>;
+					const rawData = instItem.data || {};
+					for (const [k, v] of Object.entries(rawData)) {
+						if (!validCols.has(k)) continue;
+						if (k === 'createdAt' || k === 'updatedAt' || k === 'deletedAt') {
+							newInst[k] = v ? new Date(v as any) : null;
+						} else {
+							newInst[k] = v;
+						}
+					}
+					newInst.syncUuid = instUuid;
+					if (newInst.exist === undefined) newInst.exist = true;
+					const saved: any = await instRepo.save(newInst);
+					return Number(saved.id);
+				}, options?.allowProvisionFromBatch?.deviceId || 'cloud_provision');
+
+				if (provisionedId) {
+					return provisionedId;
+				}
+			}
+		}
+
+		if (options?.requireExisting) {
+			throw new NotFoundException(
+				'La institución aún no ha sido registrada en la nube.',
+			);
+		}
+		return null;
+	}
+
+	private async buildRemoteSyncHeaders(params: {
+		instituteId?: number;
+		targetType: 'lan' | 'cloud';
+		authHeader?: string;
+		remoteAuthToken?: string;
+		userSyncUuid?: string;
+		contentType?: string | null;
+	}): Promise<Record<string, string>> {
+		const syncApiKey = (process.env.SYNC_API_KEY || '').trim();
+		const effectiveAuthHeader = params.remoteAuthToken
+			? params.remoteAuthToken.startsWith('Bearer ')
+				? params.remoteAuthToken
+				: `Bearer ${params.remoteAuthToken}`
+			: params.authHeader;
+
+		const headers: Record<string, string> = {
+			'X-Institute-Id': String(params.instituteId || 1),
+			'X-Sync-Target': params.targetType,
+		};
+		if (params.contentType !== null) {
+			headers['Content-Type'] = params.contentType || 'application/json';
+		}
+		if (params.instituteId) {
+			const instRow: any = await this.dataSource
+				.getRepository('Institute')
+				.createQueryBuilder('i')
+				.select(['i.id', 'i.syncUuid'])
+				.where('i.id = :id', { id: params.instituteId })
+				.getOne()
+				.catch(() => null);
+			if (instRow?.syncUuid) {
+				headers['X-Institute-Uuid'] = String(instRow.syncUuid);
+			}
+		}
+		if (params.userSyncUuid) {
+			headers['X-User-Uuid'] = String(params.userSyncUuid);
+		}
+		if (syncApiKey) {
+			headers['X-Sync-Key'] = syncApiKey;
+		}
+		if (effectiveAuthHeader) {
+			headers['Authorization'] = effectiveAuthHeader;
+		}
+		return headers;
+	}
+
+	private async throwRemoteSyncError(
+		resp: Response,
+		fallbackPrefix: string,
+	): Promise<never> {
+		let remoteMsg = '';
+		try {
+			const body: any = await resp.json();
+			remoteMsg = Array.isArray(body?.message)
+				? body.message.join(', ')
+				: body?.message || '';
+		} catch (_) {
+			// Ignorar si no es JSON
+		}
+		const msg = remoteMsg || `${fallbackPrefix} (${resp.status})`;
+		if (resp.status === 401) {
+			throw new BadRequestException(
+				remoteMsg ||
+					'No autorizado en el servidor remoto. Si tu cuenta fue creada en una red local (LAN), sincroniza primero con el servidor de tu institución o inicia sesión nuevamente con internet.',
+			);
+		}
+		if (resp.status === 403) {
+			throw new ForbiddenException(msg);
+		}
+		throw new BadRequestException(msg);
 	}
 
 	/**
@@ -1971,22 +2220,13 @@ export class SyncService implements OnModuleInit {
 			await this.stateRepo.save(state);
 		}
 
-		const syncApiKey = (process.env.SYNC_API_KEY || '').trim();
-		const effectiveAuthHeader = params.remoteAuthToken
-			? params.remoteAuthToken.startsWith('Bearer ')
-				? params.remoteAuthToken
-				: `Bearer ${params.remoteAuthToken}`
-			: params.authHeader;
-		const headers: Record<string, string> = {
-			'Content-Type': 'application/json',
-			'X-Institute-Id': String(params.instituteId || 1),
-		};
-		if (syncApiKey) {
-			headers['X-Sync-Key'] = syncApiKey;
-		}
-		if (effectiveAuthHeader) {
-			headers['Authorization'] = effectiveAuthHeader;
-		}
+		const headers = await this.buildRemoteSyncHeaders({
+			instituteId: params.instituteId,
+			targetType: params.targetType,
+			authHeader: params.authHeader,
+			remoteAuthToken: params.remoteAuthToken,
+			userSyncUuid: params.userSyncUuid,
+		});
 
 		const safeLimit = Math.min(
 			Math.max(Number(params.batchSize) || 250, 50),
@@ -2050,28 +2290,32 @@ export class SyncService implements OnModuleInit {
 					}),
 				});
 				if (!resp.ok) {
-					throw new BadRequestException(
-						`Error en push remoto (${resp.status})`,
-					);
+					await this.throwRemoteSyncError(resp, 'Error en push remoto');
 				}
 				lastRemoteResult = await resp.json();
 			}
 
 			const hasMore = Boolean(batch.hasMore && batch.nextCursor);
-			if (!hasMore) {
+			const remoteSkipped = Number(lastRemoteResult?.skipped || 0);
+			if (!hasMore && remoteSkipped === 0) {
 				const cutoffDate = new Date(pushCutoff);
 				state.lastPushAt = cutoffDate;
 				await this.stateRepo.save(state);
 
 				// Marcar outbox local como sincronizado solo hasta el corte inicial del push
 				await this.outboxRepo
-					.createQueryBuilder()
-					.update(SyncOutbox)
-					.set({ syncedAt: cutoffDate })
-					.where('syncedAt IS NULL')
-					.andWhere('createdAt <= :cutoff', { cutoff: cutoffDate })
-					.execute()
+					.update(
+						{
+							syncedAt: IsNull(),
+							createdAt: LessThanOrEqual(cutoffDate),
+						},
+						{ syncedAt: cutoffDate },
+					)
 					.catch(() => null);
+			} else if (!hasMore && remoteSkipped > 0) {
+				this.logger.warn(
+					`[SyncService] Push completado con ${remoteSkipped} registro(s) omitido(s); se mantiene lastPushAt para reintentar.`,
+				);
 			}
 
 			const remaining = await this.outboxRepo.count({
@@ -2105,7 +2349,7 @@ export class SyncService implements OnModuleInit {
 				{ headers },
 			);
 			if (!resp.ok) {
-				throw new BadRequestException(`Error en pull remoto (${resp.status})`);
+				await this.throwRemoteSyncError(resp, 'Error en pull remoto');
 			}
 			const data = await resp.json();
 			const items: SyncItemPayload[] = data.items || [];
@@ -2149,8 +2393,9 @@ export class SyncService implements OnModuleInit {
 				body: JSON.stringify({ hashes }),
 			});
 			if (!checkResp.ok) {
-				throw new BadRequestException(
-					`Error verificando archivos remotos (${checkResp.status})`,
+				await this.throwRemoteSyncError(
+					checkResp,
+					'Error verificando archivos remotos',
 				);
 			}
 			const { missing } = await checkResp.json();
@@ -2172,6 +2417,7 @@ export class SyncService implements OnModuleInit {
 
 			let uploaded = 0;
 			let processed = 0;
+			let lastUploadErrorStatus: number | null = null;
 			const totalToUpload = toUpload.length;
 			params.onProgress?.(0, totalToUpload);
 
@@ -2195,12 +2441,14 @@ export class SyncService implements OnModuleInit {
 							form.append('sha256', manifest.sha256);
 							form.append('relativePath', manifest.relativePath);
 
-							const uploadHeaders: Record<string, string> = {
-								'X-Institute-Id': String(params.instituteId || 1),
-							};
-							if (syncApiKey) uploadHeaders['X-Sync-Key'] = syncApiKey;
-							if (effectiveAuthHeader)
-								uploadHeaders['Authorization'] = effectiveAuthHeader;
+							const uploadHeaders = await this.buildRemoteSyncHeaders({
+								instituteId: params.instituteId,
+								targetType: params.targetType,
+								authHeader: params.authHeader,
+								remoteAuthToken: params.remoteAuthToken,
+								userSyncUuid: params.userSyncUuid,
+								contentType: null,
+							});
 
 							const upResp = await fetch(`${baseUrl}/api/sync/files/upload`, {
 								method: 'POST',
@@ -2211,6 +2459,8 @@ export class SyncService implements OnModuleInit {
 								manifest.uploadedToTarget = true;
 								await this.fileManifestRepo.save(manifest);
 								uploaded++;
+							} else {
+								lastUploadErrorStatus = upResp.status;
 							}
 						} catch (_) {
 							// Continuar con el siguiente archivo
@@ -2223,6 +2473,11 @@ export class SyncService implements OnModuleInit {
 				await Promise.all(
 					Array.from({ length: workerCount }, () => runWorker()),
 				);
+				if (uploaded === 0 && lastUploadErrorStatus) {
+					throw new BadRequestException(
+						`Error subiendo archivos al servidor (${lastUploadErrorStatus})`,
+					);
+				}
 			}
 
 			return { step: 'upload_files', uploaded, total: totalToUpload };
@@ -2249,8 +2504,9 @@ export class SyncService implements OnModuleInit {
 			).catch(() => null);
 
 			if (manifestResp && !manifestResp.ok && manifestResp.status !== 404) {
-				throw new BadRequestException(
-					`Error consultando lista de archivos (${manifestResp.status})`,
+				await this.throwRemoteSyncError(
+					manifestResp,
+					'Error consultando lista de archivos',
 				);
 			}
 			if (!manifestResp) {
@@ -2301,16 +2557,18 @@ export class SyncService implements OnModuleInit {
 								.replace(/\\/g, '/');
 							const localPath = join(getUploadsDir(), safeRel);
 							try {
+								const downloadHeaders = await this.buildRemoteSyncHeaders({
+									instituteId: params.instituteId,
+									targetType: params.targetType,
+									authHeader: params.authHeader,
+									remoteAuthToken: params.remoteAuthToken,
+									userSyncUuid: params.userSyncUuid,
+									contentType: null,
+								});
 								const fileResp = await fetch(
 									`${baseUrl}/api/sync/files/${encodeURIComponent(item.sha256)}`,
 									{
-										headers: {
-											'X-Institute-Id': String(params.instituteId || 1),
-											...(syncApiKey ? { 'X-Sync-Key': syncApiKey } : {}),
-											...(effectiveAuthHeader
-												? { Authorization: effectiveAuthHeader }
-												: {}),
-										},
+										headers: downloadHeaders,
 									},
 								).catch(() => null);
 
@@ -2391,16 +2649,18 @@ export class SyncService implements OnModuleInit {
 				const localPath = join(getUploadsDir(), rel);
 				if (existsSync(localPath)) continue;
 
+				const fallbackHeaders = await this.buildRemoteSyncHeaders({
+					instituteId: params.instituteId,
+					targetType: params.targetType,
+					authHeader: params.authHeader,
+					remoteAuthToken: params.remoteAuthToken,
+					userSyncUuid: params.userSyncUuid,
+					contentType: null,
+				});
 				const fileResp = await fetch(
 					`${baseUrl}/files/uploads/${encodeURI(rel)}`,
 					{
-						headers: {
-							'X-Institute-Id': String(params.instituteId || 1),
-							...(syncApiKey ? { 'X-Sync-Key': syncApiKey } : {}),
-							...(effectiveAuthHeader
-								? { Authorization: effectiveAuthHeader }
-								: {}),
-						},
+						headers: fallbackHeaders,
 					},
 				).catch(() => null);
 
@@ -2872,19 +3132,13 @@ export class SyncService implements OnModuleInit {
 						await this.stateRepo.save(state);
 					}
 
-					const syncApiKey = (process.env.SYNC_API_KEY || '').trim();
-					const effectiveAuthHeader = params.remoteAuthToken
-						? params.remoteAuthToken.startsWith('Bearer ')
-							? params.remoteAuthToken
-							: `Bearer ${params.remoteAuthToken}`
-						: params.authHeader;
-					const pullHeaders: Record<string, string> = {
-						'Content-Type': 'application/json',
-						'X-Institute-Id': String(params.instituteId || 1),
-					};
-					if (syncApiKey) pullHeaders['X-Sync-Key'] = syncApiKey;
-					if (effectiveAuthHeader)
-						pullHeaders['Authorization'] = effectiveAuthHeader;
+					const pullHeaders = await this.buildRemoteSyncHeaders({
+						instituteId: params.instituteId,
+						targetType: params.targetType,
+						authHeader: params.authHeader,
+						remoteAuthToken: params.remoteAuthToken,
+						userSyncUuid: params.userSyncUuid,
+					});
 
 					const requestedYear =
 						params.year && Number.isFinite(Number(params.year))
@@ -2916,9 +3170,7 @@ export class SyncService implements OnModuleInit {
 							{ headers: pullHeaders },
 						);
 						if (!resp.ok) {
-							throw new BadRequestException(
-								`Error en pull remoto (${resp.status})`,
-							);
+							await this.throwRemoteSyncError(resp, 'Error en pull remoto');
 						}
 						return resp.json();
 					};
@@ -3031,6 +3283,7 @@ export class SyncService implements OnModuleInit {
 							authHeader: params.authHeader,
 							remoteAuthToken: params.remoteAuthToken,
 							instituteId: params.instituteId,
+							userSyncUuid: params.userSyncUuid,
 							batchSize,
 							cursor,
 							since,
@@ -3197,23 +3450,19 @@ export class SyncService implements OnModuleInit {
 		authHeader?: string;
 		remoteAuthToken?: string;
 		instituteId?: number;
+		userSyncUuid?: string;
 	}): Promise<{ years: number[] }> {
 		const baseUrl = String(params.targetUrl || '').replace(/\/+$/, '');
 		if (!baseUrl) {
 			return this.getAvailableYears(params.instituteId);
 		}
-		const syncApiKey = (process.env.SYNC_API_KEY || '').trim();
-		const effectiveAuthHeader = params.remoteAuthToken
-			? params.remoteAuthToken.startsWith('Bearer ')
-				? params.remoteAuthToken
-				: `Bearer ${params.remoteAuthToken}`
-			: params.authHeader;
-		const headers: Record<string, string> = {
-			'Content-Type': 'application/json',
-			'X-Institute-Id': String(params.instituteId || 1),
-		};
-		if (syncApiKey) headers['X-Sync-Key'] = syncApiKey;
-		if (effectiveAuthHeader) headers['Authorization'] = effectiveAuthHeader;
+		const headers = await this.buildRemoteSyncHeaders({
+			instituteId: params.instituteId,
+			targetType: params.targetType,
+			authHeader: params.authHeader,
+			remoteAuthToken: params.remoteAuthToken,
+			userSyncUuid: params.userSyncUuid,
+		});
 
 		try {
 			const resp = await fetch(`${baseUrl}/api/sync/years`, {

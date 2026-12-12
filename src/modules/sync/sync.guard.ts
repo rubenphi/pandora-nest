@@ -80,12 +80,27 @@ export class SyncAuthGuard extends JwtAuthGuard {
 				entry.failedAuth = 0;
 				const rawInst = req?.headers?.['x-institute-id'];
 				const parsedInst = rawInst ? parseInt(String(rawInst), 10) : NaN;
+				const rawInstUuid = req?.headers?.['x-institute-uuid'];
+				const rawUserUuid = req?.headers?.['x-user-uuid'];
+				const rawSyncTarget = req?.headers?.['x-sync-target'];
 				req.user = {
 					id: 0,
 					rol: 'sync_client',
 					institute: {
 						id: !Number.isNaN(parsedInst) && parsedInst > 0 ? parsedInst : 1,
 					},
+					_syncInstituteUuid:
+						typeof rawInstUuid === 'string' && rawInstUuid.trim()
+							? rawInstUuid.trim()
+							: undefined,
+					_syncUserUuid:
+						typeof rawUserUuid === 'string' && rawUserUuid.trim()
+							? rawUserUuid.trim()
+							: undefined,
+					_syncTarget:
+						typeof rawSyncTarget === 'string' && rawSyncTarget.trim()
+							? rawSyncTarget.trim()
+							: undefined,
 				};
 				return true;
 			}

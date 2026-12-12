@@ -186,8 +186,10 @@ export class UsersService {
 
 		if (isPrivileged) {
 			institute = userLoged?.institute || institute;
-		} else if (!institute && countUsers != 0) {
-			throw new BadRequestException('Invalid invitation');
+		} else if (!institute) {
+			throw new BadRequestException(
+				'Debes ingresar un código de invitación válido o registrar una institución.',
+			);
 		}
 
 		const userRole = isPrivileged && userDto.rol ? userDto.rol : 'user';

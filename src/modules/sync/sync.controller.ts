@@ -37,16 +37,20 @@ export class SyncController {
 	@UseGuards(SyncAuthGuard)
 	@Get('status')
 	async getStatus(@User() user: any) {
-		const instituteId = resolveUserInstituteId(user);
-		return this.syncService.getStatus(instituteId);
+		const instituteId = await this.syncService.resolveSyncInstituteId(user);
+		return this.syncService.getStatus(instituteId ?? undefined);
 	}
 
 	@ApiBearerAuth()
 	@UseGuards(SyncAuthGuard)
 	@Post('push')
 	async push(@Body() body: SyncPushDto, @User() user: any) {
-		const instituteId = resolveUserInstituteId(user);
-		return this.syncService.applyRemoteBatch(body, instituteId);
+		const instituteId = await this.syncService.resolveSyncInstituteId(user, {
+			allowProvisionFromBatch: body,
+			requireExisting: true,
+			checkCloudUser: true,
+		});
+		return this.syncService.applyRemoteBatch(body, instituteId ?? undefined);
 	}
 
 	@ApiBearerAuth()
@@ -60,7 +64,17 @@ export class SyncController {
 		@Query('year') year?: string,
 		@Query('includeBase') includeBase?: string,
 	) {
-		const instituteId = resolveUserInstituteId(user);
+		const instituteId = await this.syncService.resolveSyncInstituteId(user, {
+			checkCloudUser: true,
+		});
+		if (!instituteId) {
+			return {
+				items: [],
+				hasMore: false,
+				nextCursor: null,
+				serverTime: new Date().toISOString(),
+			};
+		}
 		const parsedYear = year ? Number(year) : undefined;
 		const includeBaseFlag = includeBase === 'false' ? false : true;
 		return this.syncService.pullChanges(
@@ -77,7 +91,10 @@ export class SyncController {
 	@UseGuards(SyncAuthGuard)
 	@Get('years')
 	async getAvailableYears(@User() user: any) {
-		const instituteId = resolveUserInstituteId(user);
+		const instituteId = await this.syncService.resolveSyncInstituteId(user);
+		if (!instituteId) {
+			return { years: [] };
+		}
 		return this.syncService.getAvailableYears(instituteId);
 	}
 
@@ -85,7 +102,10 @@ export class SyncController {
 	@UseGuards(SyncAuthGuard)
 	@Post('files/check')
 	async checkFiles(@Body() body: { hashes: string[] }, @User() user: any) {
-		const instituteId = resolveUserInstituteId(user);
+		const instituteId = await this.syncService.resolveSyncInstituteId(user);
+		if (!instituteId) {
+			return { missing: body?.hashes || [] };
+		}
 		return this.syncService.checkMissingFiles(body?.hashes || [], instituteId);
 	}
 
@@ -104,8 +124,16 @@ export class SyncController {
 		@Body('sha256') sha256?: string,
 		@Body('relativePath') relativePath?: string,
 	) {
-		const instituteId = resolveUserInstituteId(user);
-		return this.syncService.saveUploadedFile(file, sha256, relativePath, instituteId);
+		const instituteId = await this.syncService.resolveSyncInstituteId(user, {
+			requireExisting: true,
+			checkCloudUser: true,
+		});
+		return this.syncService.saveUploadedFile(
+			file,
+			sha256,
+			relativePath,
+			instituteId ?? undefined,
+		);
 	}
 
 	@ApiBearerAuth()
@@ -116,7 +144,12 @@ export class SyncController {
 		@Query('scope') scope?: string,
 		@Query('userSyncUuid') userSyncUuid?: string,
 	) {
-		const instituteId = resolveUserInstituteId(user);
+		const instituteId = await this.syncService.resolveSyncInstituteId(user, {
+			checkCloudUser: true,
+		});
+		if (!instituteId) {
+			return { files: [] };
+		}
 		const safeScope = scope === 'my_load' ? 'my_load' : 'all';
 		const authUserId = Number(user?.id) > 0 ? Number(user.id) : undefined;
 		return this.syncService.getFilesManifest(
@@ -135,8 +168,14 @@ export class SyncController {
 		@User() user: any,
 		@Res() res: Response,
 	) {
-		const instituteId = resolveUserInstituteId(user);
-		const info = await this.syncService.getFileForDownload(sha256, instituteId);
+		const instituteId = await this.syncService.resolveSyncInstituteId(user, {
+			requireExisting: true,
+			checkCloudUser: true,
+		});
+		const info = await this.syncService.getFileForDownload(
+			sha256,
+			instituteId ?? undefined,
+		);
 		res.setHeader('Content-Type', info.mimeType);
 		res.setHeader(
 			'Content-Disposition',
@@ -242,6 +281,7 @@ export class SyncController {
 			authHeader,
 			remoteAuthToken: body.remoteAuthToken,
 			instituteId,
+			userSyncUuid: user?.syncUuid,
 		});
 	}
 

@@ -129,9 +129,13 @@ export class CoursesController {
 	getWeeklyHoursByCourse(
 		@Param('id') id: number,
 		@User() user: UserEntity,
-		@Query('year', new ParseIntPipe({ optional: true })) year?: number,
+		@Query('year', new ParseIntPipe({ optional: true })) year?: string | number,
 	): Promise<Array<{ areaId: number; weeklyHours: number }>> {
-		return this.courseService.getWeeklyHoursByCourse(id, user, year);
+		return this.courseService.getWeeklyHoursByCourse(
+			id,
+			user,
+			year as number | undefined,
+		);
 	}
 	@Roles(Role.Admin, Role.Director, Role.Coordinator)
 	@Auth()
@@ -169,9 +173,13 @@ export class CoursesController {
 	getCourseAreasTeachers(
 		@Param('id') id: number,
 		@User() user: UserEntity,
-		@Query('year', new ParseIntPipe({ optional: true })) year?: number,
+		@Query('year', new ParseIntPipe({ optional: true })) year?: string | number,
 	): Promise<any> {
-		return this.courseService.getCourseAreasTeachers(id, user, year);
+		return this.courseService.getCourseAreasTeachers(
+			id,
+			user,
+			year as number | undefined,
+		);
 	}
 	@Roles(Role.Admin, Role.Director, Role.Coordinator)
 	@Auth()
@@ -212,10 +220,15 @@ export class CoursesController {
 	getGroupsByCourse(
 		@Param('id') id: number,
 		@User() user: UserEntity,
-		@Query('year', new ParseIntPipe({ optional: true })) year?: number,
+		@Query('year', new ParseIntPipe({ optional: true })) year?: string | number,
 		@Query('active', new ParseBoolPipe({ optional: true })) active?: boolean,
 	): Promise<any> {
-		return this.courseService.getGroupsByCourse(id, year, user, active);
+		return this.courseService.getGroupsByCourse(
+			id,
+			year as number | undefined,
+			user,
+			active,
+		);
 	}
 	@Auth()
 	@Get(':id/lessons')
@@ -278,9 +291,13 @@ export class CoursesController {
 	getTeacherAssignments(
 		@Param('teacherId') teacherId: number,
 		@User() user: UserEntity,
-		@Query('year', new ParseIntPipe({ optional: true })) year?: number,
+		@Query('year', new ParseIntPipe({ optional: true })) year?: string | number,
 	): Promise<CourseAreaTeacher[]> {
-		return this.courseService.getTeacherAssignments(teacherId, user, year);
+		return this.courseService.getTeacherAssignments(
+			teacherId,
+			user,
+			year as number | undefined,
+		);
 	}
 
 	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
