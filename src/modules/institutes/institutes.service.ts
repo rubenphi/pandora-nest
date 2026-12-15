@@ -158,7 +158,8 @@ export class InstitutesService {
 				'Código y contraseña (mínimo 6 caracteres) son requeridos',
 			);
 		}
-		const existsCode = await this.userRepository.findOne({ where: { code } });
+		const numericCode = Number(String(code).replace(/\D+/g, '')) || 0;
+		const existsCode = await this.userRepository.findOne({ where: { code: numericCode } });
 		if (existsCode) {
 			throw new BadRequestException('Ya existe un usuario con ese código');
 		}
@@ -175,7 +176,7 @@ export class InstitutesService {
 			name: body?.name?.trim() || 'Admin',
 			lastName: body?.lastName?.trim() || inst.name,
 			email,
-			code,
+			code: numericCode,
 			document: code,
 			password,
 			rol: targetRole,
@@ -219,8 +220,9 @@ export class InstitutesService {
 
 		let adminUser: User | null = null;
 		if (body.adminCode && body.adminPassword) {
+			const adminNumericCode = Number(String(body.adminCode).replace(/\D+/g, '')) || 0;
 			const existsCode = await this.userRepository.findOne({
-				where: { code: String(body.adminCode).trim() },
+				where: { code: adminNumericCode },
 			});
 			if (existsCode) {
 				throw new BadRequestException('Ya existe un usuario con ese código');
@@ -229,7 +231,7 @@ export class InstitutesService {
 				name: body.adminName || 'Admin',
 				lastName: body.adminLastName || savedInst.name,
 				email: body.adminEmail || null,
-				code: String(body.adminCode).trim(),
+				code: adminNumericCode,
 				document: String(body.adminCode).trim(),
 				password: String(body.adminPassword),
 				rol: Role.Admin,

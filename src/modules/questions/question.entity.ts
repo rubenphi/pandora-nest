@@ -36,7 +36,7 @@ export class Question {
 	answers: Answer[];
 	@OneToMany(() => Option, (option) => option.question)
 	options: Option[];
-	@Column({ nullable: false })
+	@Column({ nullable: false, type: 'float' })
 	points: number;
 	@Column({ nullable: true })
 	photo: string;

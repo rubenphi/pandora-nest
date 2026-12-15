@@ -139,7 +139,7 @@ export class AuthService {
 				await this.dataSource
 					.query('DELETE FROM sync_outbox WHERE syncedAt IS NULL')
 					.catch(() => null);
-				restoredUser = await this.userService.getUserByCode(saved.code);
+				restoredUser = await this.userService.getUserByCode(String(saved.code));
 			}, 'cloud_restore');
 
 			if (restoredUser) {
@@ -272,8 +272,9 @@ export class AuthService {
 				}
 			}
 
+			const numericCode = Number(String(cleanCode).replace(/\D+/g, '')) || 0;
 			const sameCode = await manager.findOne(User, {
-				where: { code: cleanCode },
+				where: { code: numericCode },
 			});
 			if (sameCode) {
 				throw new BadRequestException(
@@ -285,7 +286,7 @@ export class AuthService {
 				name: dto.user.name.trim(),
 				lastName: dto.user.lastName.trim(),
 				email: cleanEmail,
-				code: cleanCode,
+				code: numericCode,
 				document: dto.user.document?.trim() || cleanCode,
 				documentType: normalizeDocumentType(dto.user.documentType),
 				telephone: dto.user.telephone?.trim() || null,

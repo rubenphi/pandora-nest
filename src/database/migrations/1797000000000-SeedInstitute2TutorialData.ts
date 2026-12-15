@@ -106,7 +106,7 @@ export class SeedInstitute2TutorialData1797000000000 implements MigrationInterfa
 				name: 'Admin',
 				lastName: 'Pandora',
 				email: 'admin2@pandora.local',
-				code: 'ADM201',
+				code: 2010,
 				document: 'ADM201',
 				documentType: DEFAULT_DOC_TYPE,
 				password: passwordHash,
@@ -119,7 +119,7 @@ export class SeedInstitute2TutorialData1797000000000 implements MigrationInterfa
 				name: 'Roberto',
 				lastName: 'Mendoza',
 				email: 'director2@pandora.local',
-				code: 'DIR201',
+				code: 2011,
 				document: 'DIR201',
 				documentType: DEFAULT_DOC_TYPE,
 				password: passwordHash,
@@ -132,7 +132,7 @@ export class SeedInstitute2TutorialData1797000000000 implements MigrationInterfa
 				name: 'Elena',
 				lastName: 'Vargas',
 				email: 'coordinador2@pandora.local',
-				code: 'CRD201',
+				code: 2012,
 				document: 'CRD201',
 				documentType: DEFAULT_DOC_TYPE,
 				password: passwordHash,
@@ -148,13 +148,13 @@ export class SeedInstitute2TutorialData1797000000000 implements MigrationInterfa
 		const teachers: User[] = [];
 		for (let i = 0; i < SUBJECTS.length; i++) {
 			const subj = SUBJECTS[i];
-			const code = `DOC20${i + 1}`;
+			const docCode = `DOC20${i + 1}`;
 			const teacher = await manager.save(User, {
 				name: subj.teacherFirst,
 				lastName: subj.teacherLast,
 				email: `docente20${i + 1}@pandora.local`,
-				code,
-				document: code,
+				code: Number(`20${i + 1}`),
+				document: docCode,
 				documentType: DEFAULT_DOC_TYPE,
 				password: passwordHash,
 				rol: Role.Teacher,
@@ -232,13 +232,13 @@ export class SeedInstitute2TutorialData1797000000000 implements MigrationInterfa
 			for (let s = 1; s <= 10; s++) {
 				const numStr = String(s).padStart(2, '0');
 				const gradeStr = String(gradeNum).padStart(2, '0');
-				const code = `EST2${gradeStr}${numStr}`;
+				const docCode = `EST2${gradeStr}${numStr}`;
 				studentPayloads.push({
 					name: FIRST_NAMES[(s - 1) % FIRST_NAMES.length],
 					lastName: `${LAST_NAMES[(gradeNum + s - 2) % LAST_NAMES.length]} G${gradeNum}`,
 					email: `est2.${gradeStr}.${numStr}@pandora.local`,
-					code,
-					document: code,
+					code: Number(`2${gradeStr}${numStr}`),
+					document: docCode,
 					documentType: DEFAULT_DOC_TYPE,
 					password: passwordHash,
 					rol: Role.Student,

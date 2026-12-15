@@ -30,8 +30,8 @@ export class User {
 	lastName: string;
 	@Column({ nullable: true })
 	email: string;
-	@Column({ nullable: false })
-	code: string;
+	@Column({ type: 'int', nullable: false })
+	code: number;
 	/** Número de documento de identidad. Históricamente equivale al código. */
 	@Column({ type: 'varchar', nullable: true })
 	document: string;

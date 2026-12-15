@@ -124,6 +124,10 @@ export class UsersService {
 	}
 
 	/** Todo usuario tiene documento; si no viene en el payload se usa su código. */
+	private toNumericCode(code: string | number | undefined | null): number {
+		return Number(String(code ?? '').replace(/\D+/g, '')) || 0;
+	}
+
 	private resolveDocument(document: string | undefined | null, code: string): string {
 		const value = (document || '').trim();
 		return value || (code || '').trim();
@@ -135,8 +139,9 @@ export class UsersService {
 		const sameEmail = await this.userRepository.findOne({
 			where: { email: userDto.email },
 		});
+		const numericCode = this.toNumericCode(userDto.code);
 		const sameCode = await this.userRepository.findOne({
-			where: { code: userDto.code },
+			where: { code: numericCode },
 		});
 
 		if (sameEmail && userDto.email) {
@@ -202,7 +207,7 @@ export class UsersService {
 			name: userDto.name,
 			lastName: userDto.lastName,
 			email: userDto.email,
-			code: userDto.code,
+			code: numericCode,
 			document: this.resolveDocument(userDto.document, userDto.code),
 			documentType: normalizeDocumentType(userDto.documentType),
 			telephone: userDto.telephone,
@@ -243,8 +248,9 @@ export class UsersService {
 	): Promise<User[]> {
 		const createdUsers: User[] = [];
 		for (const userItemDto of createBulkUserDto.users) {
+			const numericItemCode = this.toNumericCode(userItemDto.code);
 			let targetUser = await this.userRepository.findOne({
-				where: { code: userItemDto.code },
+				where: { code: numericItemCode },
 				relations: ['institute'],
 			});
 
@@ -425,8 +431,9 @@ export class UsersService {
 		const sameEmail = await this.userRepository.findOne({
 			where: { email: userDto.email, id: Not(id) },
 		});
+		const numericCode = this.toNumericCode(userDto.code);
 		const sameCode = await this.userRepository.findOne({
-			where: { code: userDto.code, id: Not(id) },
+			where: { code: numericCode, id: Not(id) },
 		});
 
 		if (sameEmail && userDto.email) {
@@ -467,7 +474,7 @@ export class UsersService {
 			name: userDto.name,
 			lastName: userDto.lastName,
 			email: userDto.email,
-			code: userDto.code,
+			code: userDto.code !== undefined ? numericCode : undefined,
 			document:
 				userDto.document !== undefined
 					? this.resolveDocument(userDto.document, userDto.code || '')

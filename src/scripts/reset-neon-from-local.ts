@@ -39,10 +39,7 @@ function resolveLocalSqlitePath(): string {
 	return dbPath;
 }
 
-function normalizePgValue(
-	raw: any,
-	colType: any,
-): any {
+function normalizePgValue(raw: any, colType: any): any {
 	if (raw === undefined || raw === null) return null;
 
 	const typeStr =
@@ -117,6 +114,31 @@ async function getAllPgTableColumns(
 			map.set(r.table_name, set);
 		}
 		set.add(r.column_name);
+	}
+	return map;
+}
+
+/**
+ * Tipo real de cada columna en Neon (information_schema), con clave "tabla.columna".
+ * Es la fuente de verdad: la entidad TypeORM puede declarar `float` mientras la
+ * columna existente en PostgreSQL sigue siendo `integer` (esquema viejo).
+ */
+async function getAllPgColumnTypes(
+	neonDs: PgClient,
+): Promise<Map<string, string>> {
+	const rows: Array<{
+		table_name: string;
+		column_name: string;
+		data_type: string;
+	}> = await neonDs.query(
+		`SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public'`,
+	);
+	const map = new Map<string, string>();
+	for (const r of rows) {
+		map.set(
+			`${r.table_name}.${r.column_name}`,
+			String(r.data_type || '').toLowerCase(),
+		);
 	}
 	return map;
 }
@@ -254,7 +276,9 @@ async function main() {
 	for (let attempt = 1; attempt <= 3; attempt++) {
 		try {
 			await neonDs.query('SELECT 1');
-			console.log('[ResetNeon] Conectado a Neon vía puerto 443 (WebSocket/HTTPS).');
+			console.log(
+				'[ResetNeon] Conectado a Neon vía puerto 443 (WebSocket/HTTPS).',
+			);
 			break;
 		} catch (err: any) {
 			if (attempt === 3) throw err;
@@ -305,6 +329,7 @@ async function main() {
 		}
 
 		const pgColumnsByTable = await getAllPgTableColumns(neonDs);
+		const pgColumnTypes = await getAllPgColumnTypes(neonDs);
 		const deferredInstituteOwners: Array<{ id: number; userId: number }> = [];
 		let totalRowsInserted = 0;
 		let totalRowsSkipped = 0;
@@ -333,7 +358,9 @@ async function main() {
 				continue;
 			}
 
-			const colNamesSql = activeCols.map((c) => `"${c.databaseName}"`).join(', ');
+			const colNamesSql = activeCols
+				.map((c) => `"${c.databaseName}"`)
+				.join(', ');
 			const maxRowsPerInsert = Math.max(
 				1,
 				Math.min(1500, Math.floor(55000 / activeCols.length)),
@@ -347,18 +374,72 @@ async function main() {
 				const rowsParams: any[][] = [];
 
 				for (const row of slice) {
-					if (meta.name === 'Institute' && row.userId != null && row.id != null) {
+					if (
+						meta.name === 'Institute' &&
+						row.userId != null &&
+						row.id != null
+					) {
 						deferredInstituteOwners.push({
 							id: Number(row.id),
 							userId: Number(row.userId),
 						});
 					}
+
 					const rowVals: any[] = [];
+
+					// Obtenemos el nombre de la columna de la Primary Key para identificar la fila
+					const pkCol = meta.primaryColumns[0];
+					const pkName = pkCol ? pkCol.databaseName : 'id';
+					const rowId = row[pkName] ?? 'DESCONOCIDO';
+
 					for (const col of activeCols) {
 						let val = row[col.databaseName];
+
 						if (meta.name === 'Institute' && col.databaseName === 'userId') {
 							val = null;
 						}
+
+						// 🔍 VALIDACIÓN CONTRA EL TIPO REAL EN NEON
+						// La entidad TypeORM puede decir `float`/`decimal`, pero si la columna
+						// en PostgreSQL sigue siendo integer (migrations pendientes), el
+						// INSERT fallará con `invalid input syntax for type integer`.
+						const typeStr =
+							typeof col.type === 'function'
+								? col.type.name.toLowerCase()
+								: String(col.type || '').toLowerCase();
+						const pgType =
+							pgColumnTypes.get(`${tableName}.${col.databaseName}`) || '';
+						const isPgIntType = [
+							'integer',
+							'int',
+							'int2',
+							'int4',
+							'int8',
+							'bigint',
+							'smallint',
+						].includes(pgType);
+
+						if (isPgIntType && val !== null && val !== undefined && val !== '') {
+							const numVal = Number(val);
+							// Si es un número finito pero NO es un entero (ej: 2.5)
+							if (Number.isFinite(numVal) && !Number.isInteger(numVal)) {
+								throw new Error(
+									`\n[ResetNeon] 🚨 TIPO DE COLUMNA DESALINEADO (Ejecución detenida por seguridad):\n` +
+										`  • Tabla:       "${tableName}"\n` +
+										`  • Columna:     "${col.databaseName}"\n` +
+										`  • Tipo en Neon (PostgreSQL): ${pgType}\n` +
+										`  • Tipo en la entidad TypeORM: ${typeStr || 'desconocido'}\n` +
+										`  • Valor encontrado: ${val} (tipo en JS: ${typeof val})\n` +
+										`  • ID de la fila (${pkName}): ${rowId}\n\n` +
+										`➡️ ACCIÓN REQUERIDA: no basta con cambiar la entidad.\n` +
+										`   La columna ya existe en Neon como "${pgType}"; aplica la migración\n` +
+										`   que la convierte a double precision (ALTER COLUMN ... TYPE)\n` +
+										`   y vuelve a ejecutar este script.`,
+								);
+							}
+						}
+
+						// Si pasa la validación, se normaliza de forma segura
 						rowVals.push(normalizePgValue(val, col.type));
 					}
 					rowsParams.push(rowVals);
@@ -376,7 +457,11 @@ async function main() {
 
 			// Ajustar secuencia SERIAL/IDENTITY al máximo ID insertado
 			const pkCol = meta.primaryColumns[0];
-			if (pkCol && pkCol.isGenerated && pkCol.generationStrategy === 'increment') {
+			if (
+				pkCol &&
+				pkCol.isGenerated &&
+				pkCol.generationStrategy === 'increment'
+			) {
 				const pkName = pkCol.databaseName;
 				await neonDs
 					.query(
@@ -389,7 +474,8 @@ async function main() {
 			totalRowsInserted += tableInserted;
 			totalRowsSkipped += tableSkipped;
 			const sec = ((Date.now() - t0) / 1000).toFixed(1);
-			const skipNote = tableSkipped > 0 ? ` (${tableSkipped} huérfanos omitidos)` : '';
+			const skipNote =
+				tableSkipped > 0 ? ` (${tableSkipped} huérfanos omitidos)` : '';
 			console.log(
 				`[ResetNeon] (${idx + 1}/${orderedMetas.length}) ${meta.name}: ${tableInserted.toLocaleString()} registros${skipNote} (${sec}s) | total: ${totalRowsInserted.toLocaleString()}`,
 			);
