@@ -34,6 +34,7 @@ import {
 } from 'typeorm';
 import { NetworkDiscoveryService } from '../../common/services/network-discovery.service';
 import { CloudStorageService } from '../../common/services/cloud-storage.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { getLocalDeviceId } from '../../common/utils/device-id.util';
 import {
 	getInstituteUploadsDir,
@@ -106,6 +107,7 @@ export class SyncService implements OnModuleInit {
 		private readonly fileManifestRepo: Repository<SyncFileManifest>,
 		private readonly networkDiscovery: NetworkDiscoveryService,
 		private readonly cloudStorage: CloudStorageService,
+		private readonly subscriptionsService: SubscriptionsService,
 	) {}
 
 	async onModuleInit() {
@@ -2162,6 +2164,10 @@ export class SyncService implements OnModuleInit {
 			.replace(/\\/g, '/');
 
 		if (instituteId) {
+			await this.subscriptionsService.assertStorageQuotaForFile(
+				Number(instituteId),
+				file.size || file.buffer.length,
+			);
 			const instFolder = `inst_${Number(instituteId)}`;
 			safeRel = safeRel.replace(/^inst_\d+\//, '');
 			safeRel = `${instFolder}/${safeRel}`;

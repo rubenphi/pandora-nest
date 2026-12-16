@@ -37,6 +37,7 @@ import { SedesModule } from './modules/sedes/sedes.module';
 import { EducationLevelsModule } from './modules/education-levels/education-levels.module';
 import { ElectionsModule } from './modules/elections/elections.module';
 import { SyncModule } from './modules/sync/sync.module';
+import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 import { entities } from './database/entities';
 import { getDataDir, isValidSqlite } from './common/utils/paths.util';
 import { AppInitializerService } from './database/app-initializer.service';
@@ -174,6 +175,7 @@ import { AddSurveyVisibilityAndOwnership1796900000000 } from './database/migrati
 		EducationLevelsModule,
 		ElectionsModule,
 		SyncModule,
+		SubscriptionsModule,
 		TypeOrmModule.forFeature([User, Institute, SurveyTemplate]),
 	],
 	providers: [AppInitializerService],

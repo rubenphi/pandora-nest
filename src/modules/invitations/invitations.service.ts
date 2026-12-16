@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { randomUUID } from 'crypto';
 import { default as ShortUniqueId } from 'short-unique-id';
 
@@ -44,6 +45,7 @@ export class InvitationsService {
 		@InjectRepository(FixedOrderGrant)
 		private readonly grantRepository: Repository<FixedOrderGrant>,
 		private readonly dataSource: DataSource,
+		private readonly subscriptionsService: SubscriptionsService,
 	) {}
 
 	async create(createInvitationDto: CreateInvitationDto, user: User) {
@@ -59,6 +61,15 @@ export class InvitationsService {
 
 		const userInstituteId = Number(user.institute?.id);
 		const requestedInstituteId = Number(createInvitationDto.instituteId);
+		if (
+			requestedInstituteId > 0 &&
+			(scope.includes('teacher') ||
+				scope.includes('admin') ||
+				scope.includes('coordinator') ||
+				scope.includes('director'))
+		) {
+			await this.subscriptionsService.assertCanAddTeacher(requestedInstituteId, 1);
+		}
 		if (
 			!isGlobalAdmin(user) &&
 			(!Number.isFinite(userInstituteId) || userInstituteId !== requestedInstituteId)

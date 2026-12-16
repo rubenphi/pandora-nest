@@ -55,6 +55,7 @@ import { SurveyResponse } from '../modules/surveys/survey-response.entity';
 import { SurveySession } from '../modules/surveys/survey-session.entity';
 import { SurveyTemplate } from '../modules/surveys/survey-template.entity';
 import { User } from '../modules/users/user.entity';
+import { InstituteSubscription } from '../modules/subscriptions/entities/institute-subscription.entity';
 import { UserGuardian } from '../modules/users/user-guardian.entity';
 import { UserToCourse } from '../modules/users/userToCourse.entity';
 import { UserToGroup } from '../modules/users/userToGroup.entity';
@@ -126,5 +127,6 @@ export const entities = [
 	SyncOutbox,
 	SyncState,
 	SyncFileManifest,
+	InstituteSubscription,
 ];
 

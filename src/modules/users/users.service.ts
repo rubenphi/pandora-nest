@@ -18,6 +18,8 @@ import {
 import { Institute } from '../institutes/institute.entity';
 import { Invitation } from '../invitations/invitation.entity';
 import { InvitationsService } from '../invitations/invitations.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { TEACHER_ROLES } from '../subscriptions/plan-catalog';
 import { InvitationScope } from '../invitations/invitation-scopes';
 import { Course } from '../courses/course.entity'; // Already imported
 import { EnrollmentStatus, UserToCourse } from './userToCourse.entity';
@@ -56,6 +58,7 @@ export class UsersService {
 		@InjectRepository(UserGuardian)
 		private readonly userGuardianRepository: Repository<UserGuardian>,
 		private readonly invitationsService: InvitationsService,
+		private readonly subscriptionsService: SubscriptionsService,
 	) {}
 
 	async getUsers(queryUser: QueryUserDto): Promise<User[]> {
@@ -161,6 +164,11 @@ export class UsersService {
 			throw new ForbiddenException(
 				'Solo un SuperAdmin puede crear usuarios con rol superadmin',
 			);
+		}
+
+		const targetInstituteId = Number((userDto as any).instituteId || (userDto as any).institute?.id || userLoged?.institute?.id || 0);
+		if (targetInstituteId > 0 && TEACHER_ROLES.includes(String(userDto.rol || '').toLowerCase())) {
+			await this.subscriptionsService.assertCanAddTeacher(targetInstituteId, 1);
 		}
 
 		const isPrivileged =
