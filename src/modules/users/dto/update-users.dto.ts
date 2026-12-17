@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 import {
 	IsString,
 	IsBoolean,
@@ -33,6 +33,9 @@ export class UpdateUserDto {
 		description: 'Unique user code',
 	})
 	@IsOptional()
+	@Transform(({ value }) =>
+		value !== undefined && value !== null ? String(value) : value,
+	)
 	@IsString()
 	readonly code: string;
 	@ApiProperty({

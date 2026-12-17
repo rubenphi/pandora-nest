@@ -41,13 +41,13 @@ export class InstituteSubscription {
 	@Column({ type: 'varchar', length: 255, nullable: true })
 	ownerEmail: string | null;
 
-	@Column({ type: 'datetime', nullable: true })
+	@Column({ nullable: true })
 	currentPeriodStart: Date | null;
 
-	@Column({ type: 'datetime', nullable: true })
+	@Column({ nullable: true })
 	currentPeriodEnd: Date | null;
 
-	@Column({ type: 'datetime', nullable: true })
+	@Column({ nullable: true })
 	graceUntil: Date | null;
 
 	@Column({ type: 'bigint', default: 0 })

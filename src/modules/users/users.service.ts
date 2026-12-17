@@ -9,9 +9,12 @@ import { EntityManager, Repository, Not, ILike, In } from 'typeorm';
 
 import { User } from './user.entity';
 import { UserGuardian } from './user-guardian.entity';
+import { compare } from 'bcryptjs';
 import {
 	CreateUserDto,
 	UpdateUserDto,
+	UpdateProfileDto,
+	ChangePasswordDto,
 	QueryUserDto,
 	CreateBulkUserDto,
 } from './dto';
@@ -27,7 +30,11 @@ import { QueryUserCoursesDto } from './dto/query-users-courses.dto';
 import { QueryUserGroupsDto } from './dto/query-users-group.dto';
 import { UserToGroup } from './userToGroup.entity';
 import { isGlobalAdmin } from '../../common/utils/tenant.util';
-import { Role } from '../auth/roles.decorator';
+import {
+	Role,
+	getRoleLevel,
+	isSchoolAdmin,
+} from '../auth/roles.decorator';
 import { UserToGroupDto } from './dto/user-to-group.dto';
 import { AssignmentType } from './dto/deactivate-user-assignments.dto';
 import { Group } from '../groups/group.entity';
@@ -413,46 +420,208 @@ export class UsersService {
 		return createdUsers;
 	}
 
+	async updateOwnProfile(
+		userId: number,
+		profileDto: UpdateProfileDto,
+		loggedUser: User,
+	): Promise<User> {
+		const existingUser = await this.userRepository.findOne({
+			where: { id: userId },
+			relations: ['institute'],
+		});
+		if (!existingUser) {
+			throw new NotFoundException('El usuario no existe');
+		}
+
+		const isStudentOrBasic =
+			loggedUser.rol === Role.Student || loggedUser.rol === Role.User;
+
+		if (isStudentOrBasic) {
+			const attemptsNonPasswordChange =
+				(profileDto.name !== undefined && profileDto.name !== existingUser.name) ||
+				(profileDto.lastName !== undefined &&
+					profileDto.lastName !== existingUser.lastName) ||
+				(profileDto.email !== undefined &&
+					profileDto.email !== existingUser.email) ||
+				(profileDto.telephone !== undefined &&
+					profileDto.telephone !== existingUser.telephone);
+
+			if (attemptsNonPasswordChange) {
+				throw new ForbiddenException(
+					'Los estudiantes solo pueden modificar su contraseña',
+				);
+			}
+		}
+
+		if (profileDto.email && !isStudentOrBasic) {
+			const sameEmail = await this.userRepository.findOne({
+				where: { email: profileDto.email, id: Not(userId) },
+			});
+			if (sameEmail) {
+				throw new BadRequestException(
+					'Ya existe otro usuario registrado con este correo electrónico',
+				);
+			}
+		}
+
+		if (!isStudentOrBasic) {
+			if (profileDto.name !== undefined) existingUser.name = profileDto.name;
+			if (profileDto.lastName !== undefined)
+				existingUser.lastName = profileDto.lastName;
+			if (profileDto.email !== undefined) existingUser.email = profileDto.email;
+			if (profileDto.telephone !== undefined)
+				existingUser.telephone = profileDto.telephone;
+		}
+		if (profileDto.password) {
+			existingUser.password = profileDto.password;
+		}
+
+		const saved = await this.userRepository.save(existingUser);
+		delete (saved as any).password;
+		return saved;
+	}
+
+	async changeOwnPassword(
+		userId: number,
+		dto: ChangePasswordDto,
+	): Promise<{ message: string }> {
+		const userWithPassword = await this.userRepository
+			.createQueryBuilder('user')
+			.addSelect('user.password')
+			.where('user.id = :id', { id: userId })
+			.getOne();
+
+		if (!userWithPassword) {
+			throw new NotFoundException('El usuario no existe');
+		}
+
+		const isCurrentValid = await compare(
+			dto.currentPassword,
+			userWithPassword.password,
+		);
+		if (!isCurrentValid) {
+			throw new ForbiddenException('La contraseña actual es incorrecta');
+		}
+
+		userWithPassword.password = dto.newPassword;
+		await this.userRepository.save(userWithPassword);
+		return { message: 'Contraseña actualizada correctamente' };
+	}
+
 	async updateUser(
 		id: number,
 		userDto: UpdateUserDto,
 		user: User,
 	): Promise<User> {
-		if (
-			user.id !== id &&
-			user.rol !== Role.SuperAdmin &&
-			user.rol !== Role.Admin &&
-			user.rol !== Role.Director &&
-			user.rol !== Role.Coordinator
-		) {
-			throw new ForbiddenException('You are not allowed to update this user');
+		const isAdministrativeCaller =
+			user.rol === Role.SuperAdmin ||
+			user.rol === Role.Admin ||
+			user.rol === Role.Director ||
+			user.rol === Role.Coordinator;
+
+		if (!isAdministrativeCaller) {
+			throw new ForbiddenException(
+				'No tienes permisos para actualizar usuarios; usa el endpoint de perfil (/users/me)',
+			);
 		}
+
+		const existingUser = await this.userRepository.findOne({
+			where: { id },
+			relations: ['institute'],
+		});
+		if (!existingUser) {
+			throw new NotFoundException('The user you want to update does not exist');
+		}
+
 		if (
-			(userDto as any).rol === Role.SuperAdmin &&
-			user.rol !== Role.SuperAdmin
+			user.rol !== Role.SuperAdmin &&
+			existingUser.institute?.id &&
+			user.institute?.id &&
+			existingUser.institute.id !== user.institute.id
 		) {
 			throw new ForbiddenException(
-				'Solo un SuperAdmin puede asignar el rol superadmin',
+				'No puedes editar usuarios de otra institución',
 			);
 		}
 
-		const sameEmail = await this.userRepository.findOne({
-			where: { email: userDto.email, id: Not(id) },
-		});
-		const numericCode = this.toNumericCode(userDto.code);
-		const sameCode = await this.userRepository.findOne({
-			where: { code: numericCode, id: Not(id) },
-		});
-
-		if (sameEmail && userDto.email) {
-			throw new BadRequestException(
-				'You cannot create two users with the same email',
-			);
-		} else if (sameCode) {
-			throw new BadRequestException(
-				'You cannot create two users with the same code',
+		if (
+			user.id !== existingUser.id &&
+			user.rol !== Role.SuperAdmin &&
+			getRoleLevel(existingUser.rol) >= getRoleLevel(user.rol)
+		) {
+			throw new ForbiddenException(
+				'No tienes permisos para editar a un usuario con un rol igual o superior al tuyo',
 			);
 		}
+
+		if (userDto.rol !== undefined && userDto.rol !== existingUser.rol) {
+			if (user.id === existingUser.id) {
+				throw new ForbiddenException('No puedes cambiar tu propio rol');
+			}
+			if (
+				userDto.rol === Role.SuperAdmin &&
+				user.rol !== Role.SuperAdmin
+			) {
+				throw new ForbiddenException(
+					'Solo un SuperAdmin puede asignar el rol superadmin',
+				);
+			}
+			if (
+				user.rol !== Role.SuperAdmin &&
+				getRoleLevel(userDto.rol) >= getRoleLevel(user.rol)
+			) {
+				throw new ForbiddenException(
+					'No puedes asignar un rol igual o superior al tuyo',
+				);
+			}
+		}
+
+		const canEditDocument = isSchoolAdmin(user.rol);
+		const numericCode =
+			userDto.code !== undefined
+				? this.toNumericCode(userDto.code)
+				: undefined;
+		const documentChanged =
+			userDto.document !== undefined &&
+			userDto.document.trim() !== (existingUser.document || '').trim();
+		const documentTypeChanged =
+			userDto.documentType !== undefined &&
+			normalizeDocumentType(userDto.documentType) !==
+				normalizeDocumentType(existingUser.documentType);
+		const codeChanged =
+			numericCode !== undefined && numericCode !== existingUser.code;
+
+		if (
+			!canEditDocument &&
+			(documentChanged || documentTypeChanged || codeChanged)
+		) {
+			throw new ForbiddenException(
+				'Solo el administrador de la institución puede modificar el documento de identidad o código',
+			);
+		}
+
+		if (userDto.email) {
+			const sameEmail = await this.userRepository.findOne({
+				where: { email: userDto.email, id: Not(id) },
+			});
+			if (sameEmail) {
+				throw new BadRequestException(
+					'You cannot create two users with the same email',
+				);
+			}
+		}
+
+		if (canEditDocument && codeChanged && numericCode !== undefined) {
+			const sameCode = await this.userRepository.findOne({
+				where: { code: numericCode, id: Not(id) },
+			});
+			if (sameCode) {
+				throw new BadRequestException(
+					'You cannot create two users with the same code',
+				);
+			}
+		}
+
 		const codigoReasignacion = userDto.instituteInvitation
 			? String(userDto.instituteInvitation).trim()
 			: '';
@@ -482,13 +651,14 @@ export class UsersService {
 			name: userDto.name,
 			lastName: userDto.lastName,
 			email: userDto.email,
-			code: userDto.code !== undefined ? numericCode : undefined,
+			telephone: userDto.telephone,
+			code: canEditDocument && userDto.code !== undefined ? numericCode : undefined,
 			document:
-				userDto.document !== undefined
+				canEditDocument && userDto.document !== undefined
 					? this.resolveDocument(userDto.document, userDto.code || '')
 					: undefined,
 			documentType:
-				userDto.documentType !== undefined
+				canEditDocument && userDto.documentType !== undefined
 					? normalizeDocumentType(userDto.documentType)
 					: undefined,
 			rol: userDto.rol,
@@ -498,23 +668,6 @@ export class UsersService {
 
 		if (!userToUpdate) {
 			throw new NotFoundException('The user you want to update does not exist');
-		}
-
-		// Un usuario no directivo no puede escalar su propio rol mediante PATCH.
-		const esDirectivo =
-			user.rol === Role.SuperAdmin ||
-			user.rol === Role.Admin ||
-			user.rol === Role.Director ||
-			user.rol === Role.Coordinator;
-		if (!esDirectivo && userDto.rol && userDto.rol !== userToUpdate.rol) {
-			throw new ForbiddenException('No puedes cambiar tu rol');
-		}
-		if (
-			userDto.rol === Role.Admin &&
-			user.rol !== Role.Admin &&
-			user.rol !== Role.SuperAdmin
-		) {
-			throw new ForbiddenException('Solo un administrador puede asignar admin');
 		}
 
 		if (institute) {

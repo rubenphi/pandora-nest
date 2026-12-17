@@ -16,6 +16,8 @@ import { UsersService } from './users.service';
 import {
 	CreateUserDto,
 	UpdateUserDto,
+	UpdateProfileDto,
+	ChangePasswordDto,
 	QueryUserDto,
 	CreateBulkUserDto,
 } from './dto';
@@ -55,6 +57,38 @@ export class UsersController {
 	}
 
 	@Auth()
+	@Get('me')
+	@ApiOperation({ summary: 'Get authenticated user profile' })
+	@ApiResponse({ status: 200, description: 'Return current user profile.' })
+	getOwnProfile(@UserDecorator() user: User): Promise<User> {
+		return this.userService.getUser(user.id, user);
+	}
+
+	@Auth()
+	@Patch('me')
+	@ApiOperation({ summary: 'Update authenticated user profile' })
+	@ApiResponse({ status: 200, description: 'Profile updated successfully.' })
+	@ApiResponse({ status: 403, description: 'Forbidden.' })
+	updateOwnProfile(
+		@Body() profileDto: UpdateProfileDto,
+		@UserDecorator() user: User,
+	): Promise<User> {
+		return this.userService.updateOwnProfile(user.id, profileDto, user);
+	}
+
+	@Auth()
+	@Patch('me/password')
+	@ApiOperation({ summary: 'Change authenticated user password' })
+	@ApiResponse({ status: 200, description: 'Password updated successfully.' })
+	@ApiResponse({ status: 403, description: 'Current password is incorrect.' })
+	changeOwnPassword(
+		@Body() changePasswordDto: ChangePasswordDto,
+		@UserDecorator() user: User,
+	): Promise<{ message: string }> {
+		return this.userService.changeOwnPassword(user.id, changePasswordDto);
+	}
+
+	@Auth()
 	@Get(':id')
 	@ApiOperation({ summary: 'Get a user by id' })
 	@ApiResponse({ status: 200, description: 'Return a user.' })
@@ -87,6 +121,7 @@ export class UsersController {
 		return this.userService.createBulkUsers(createBulkUserDto, userLoged);
 	}
 
+	@Roles(Role.Admin, Role.Director, Role.Coordinator)
 	@Auth()
 	@Patch(':id')
 	@ApiOperation({ summary: 'Update a user' })
@@ -100,6 +135,7 @@ export class UsersController {
 		return this.userService.updateUser(id, userDto, user);
 	}
 
+	@Roles(Role.Admin, Role.Director, Role.Coordinator)
 	@Auth()
 	@Delete(':id')
 	@ApiOperation({ summary: 'Delete a user' })

@@ -50,7 +50,11 @@ export class SyncController {
 			requireExisting: true,
 			checkCloudUser: true,
 		});
-		return this.syncService.applyRemoteBatch(body, instituteId ?? undefined);
+		return this.syncService.applyRemoteBatch(
+			body,
+			instituteId ?? undefined,
+			user,
+		);
 	}
 
 	@ApiBearerAuth()

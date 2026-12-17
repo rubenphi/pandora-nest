@@ -248,12 +248,9 @@ export class SyncService implements OnModuleInit {
 							(it?.syncUuid === userSyncUuid ||
 								it?.data?.syncUuid === userSyncUuid),
 					);
-					const batchRol = String(
-						batchUserItem?.data?.rol || '',
-					).toLowerCase();
+					const batchRol = String(batchUserItem?.data?.rol || '').toLowerCase();
 					const canBootstrapOwner =
-						instUserCount === 0 &&
-						['director', 'admin', 'superadmin'].includes(batchRol);
+						instUserCount === 0 && batchRol === 'director';
 
 					if (!canBootstrapOwner) {
 						throw new ForbiddenException({
@@ -295,8 +292,7 @@ export class SyncService implements OnModuleInit {
 					);
 					const userRol = String(userItem?.data?.rol || '').toLowerCase();
 					const isOwnerOrDirector =
-						(ownerUuid && ownerUuid === userSyncUuid) ||
-						['director', 'admin', 'superadmin'].includes(userRol);
+						(ownerUuid && ownerUuid === userSyncUuid) || userRol === 'director';
 
 					if (!isOwnerOrDirector) {
 						throw new ForbiddenException({
@@ -419,7 +415,11 @@ export class SyncService implements OnModuleInit {
 	 * Recibe un lote de cambios remotos y los aplica transaccionalmente respetando dependencias
 	 * y aislamiento estricto por instituteId.
 	 */
-	public async applyRemoteBatch(dto: SyncPushDto, instituteId?: number) {
+	public async applyRemoteBatch(
+		dto: SyncPushDto,
+		instituteId?: number,
+		callerUser?: any,
+	) {
 		const items = Array.isArray(dto?.items) ? dto.items : [];
 		if (items.length === 0) {
 			return {
@@ -480,6 +480,7 @@ export class SyncService implements OnModuleInit {
 							item,
 							instituteId,
 							entityCache,
+							callerUser,
 						);
 						if (prep === 'conflict') {
 							conflicts++;
@@ -665,6 +666,7 @@ export class SyncService implements OnModuleInit {
 		item: SyncItemPayload,
 		instituteId?: number,
 		cache?: Map<string, any>,
+		callerUser?: any,
 	): Promise<
 		'skipped' | 'conflict' | { entity: any; syncUuid: string; isNew: boolean }
 	> {
@@ -972,7 +974,12 @@ export class SyncService implements OnModuleInit {
 		// Last-Write-Wins por updatedAt (si el registro local es igual o más reciente, no reescribir ni duplicar)
 		const isBootstrapPlaceholder =
 			existing && (existing as any).originDeviceId === 'cloud_restore';
-		if (existing && !isBootstrapPlaceholder && (existing as any).updatedAt && data.updatedAt) {
+		if (
+			existing &&
+			!isBootstrapPlaceholder &&
+			(existing as any).updatedAt &&
+			data.updatedAt
+		) {
 			const localTime = new Date((existing as any).updatedAt).getTime();
 			const remoteTime = new Date(data.updatedAt).getTime();
 			if (
@@ -1006,6 +1013,48 @@ export class SyncService implements OnModuleInit {
 		}
 
 		entityInstance.syncUuid = syncUuid;
+
+		// Seguridad en sincronización: impedir escalamiento de privilegios (admin/superadmin y roles) vía push
+		if (meta.name === 'User' && callerUser) {
+			const incomingRol = String(entityInstance.rol || '')
+				.trim()
+				.toLowerCase();
+			const existingRol = String((existing as any)?.rol || '')
+				.trim()
+				.toLowerCase();
+			const callerRol = String(callerUser?.rol || '')
+				.trim()
+				.toLowerCase();
+			const isPrivilegedPushCaller =
+				callerRol === 'sync_client' ||
+				callerRol === 'director' ||
+				callerRol === 'admin' ||
+				callerRol === 'superadmin';
+
+			if (existing) {
+				// Nunca permitir que un push cambie hacia o desde admin/superadmin,
+				// ni que un usuario no privilegiado modifique el rol existente.
+				if (
+					!isPrivilegedPushCaller ||
+					['superadmin', 'admin'].includes(incomingRol) ||
+					['superadmin', 'admin'].includes(existingRol)
+				) {
+					entityInstance.rol = (existing as any).rol;
+				}
+			} else {
+				// Usuario nuevo desde push: nunca permitir crear admin ni superadmin vía sync.
+				if (['superadmin', 'admin'].includes(incomingRol)) {
+					return 'skipped';
+				}
+				if (
+					!isPrivilegedPushCaller &&
+					incomingRol !== 'student' &&
+					incomingRol !== 'user'
+				) {
+					entityInstance.rol = 'user';
+				}
+			}
+		}
 
 		if (meta.name === 'User' && !existing && !entityInstance.password) {
 			entityInstance.password =
@@ -1508,10 +1557,7 @@ export class SyncService implements OnModuleInit {
 			}
 
 			const rawFkMap = new Map<string, string>();
-			const collectIds = (
-				entityKey: string,
-				ids: Set<number>,
-			) => {
+			const collectIds = (entityKey: string, ids: Set<number>) => {
 				if (ids.size === 0) return null;
 				return this.dataSource
 					.getRepository(entityKey)
@@ -1540,7 +1586,10 @@ export class SyncService implements OnModuleInit {
 					batchIds[ent].add(n);
 				};
 
-				if (meta.name === 'Grade' || meta.name === 'ReinforcementGradableItem') {
+				if (
+					meta.name === 'Grade' ||
+					meta.name === 'ReinforcementGradableItem'
+				) {
 					for (const r of rows as any[]) {
 						const gType = String(r?.gradableType || '').toLowerCase();
 						if (gType === 'quiz') addId('Quiz', r?.gradableId);
@@ -1553,7 +1602,10 @@ export class SyncService implements OnModuleInit {
 						else if (cType === 'ACTIVITY') addId('Activity', r?.contentId);
 						else if (cType === 'MATERIAL') addId('Material', r?.contentId);
 					}
-				} else if (meta.name === 'PeriodReportUnlockGrant' || meta.name === 'PeriodReportAudit') {
+				} else if (
+					meta.name === 'PeriodReportUnlockGrant' ||
+					meta.name === 'PeriodReportAudit'
+				) {
 					for (const r of rows as any[]) {
 						addId('Course', r?.courseId);
 						addId('Period', r?.periodId);
@@ -1614,7 +1666,11 @@ export class SyncService implements OnModuleInit {
 					}
 				}
 
-				const attachRawRef = (colName: string, targetEntity: string, rawVal: any) => {
+				const attachRawRef = (
+					colName: string,
+					targetEntity: string,
+					rawVal: any,
+				) => {
 					const n = Number(rawVal);
 					if (!Number.isFinite(n) || n <= 0) return;
 					const su = rawFkMap.get(`${targetEntity}:${n}`);
@@ -1624,19 +1680,31 @@ export class SyncService implements OnModuleInit {
 				};
 
 				if (
-					(meta.name === 'Grade' || meta.name === 'ReinforcementGradableItem') &&
+					(meta.name === 'Grade' ||
+						meta.name === 'ReinforcementGradableItem') &&
 					row?.gradableId &&
 					row?.gradableType
 				) {
 					const gType = String(row.gradableType).toLowerCase();
 					const targetEnt = gType === 'quiz' ? 'Quiz' : 'Activity';
 					attachRawRef('gradableId', targetEnt, row.gradableId);
-				} else if (meta.name === 'LessonItem' && row?.contentId && row?.contentType) {
+				} else if (
+					meta.name === 'LessonItem' &&
+					row?.contentId &&
+					row?.contentType
+				) {
 					const cType = String(row.contentType).toUpperCase();
 					const targetEnt =
-						cType === 'QUIZ' ? 'Quiz' : cType === 'ACTIVITY' ? 'Activity' : 'Material';
+						cType === 'QUIZ'
+							? 'Quiz'
+							: cType === 'ACTIVITY'
+								? 'Activity'
+								: 'Material';
 					attachRawRef('contentId', targetEnt, row.contentId);
-				} else if (meta.name === 'PeriodReportUnlockGrant' || meta.name === 'PeriodReportAudit') {
+				} else if (
+					meta.name === 'PeriodReportUnlockGrant' ||
+					meta.name === 'PeriodReportAudit'
+				) {
 					attachRawRef('courseId', 'Course', row?.courseId);
 					attachRawRef('periodId', 'Period', row?.periodId);
 					attachRawRef('studentId', 'User', row?.studentId);
@@ -1681,7 +1749,9 @@ export class SyncService implements OnModuleInit {
 		year: number | null;
 		moduleName: string | null;
 	} {
-		const clean = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+		const clean = String(relPath || '')
+			.replace(/\\/g, '/')
+			.replace(/^\/+/, '');
 		const parts = clean.split('/').filter(Boolean);
 		let instituteId: number | null = null;
 		let idx = 0;
@@ -1712,13 +1782,9 @@ export class SyncService implements OnModuleInit {
 		if (meta.year !== null) return false;
 		return Boolean(
 			meta.moduleName &&
-				[
-					'branding',
-					'omr_templates',
-					'users',
-					'materials',
-					'questions',
-				].includes(meta.moduleName),
+			['branding', 'omr_templates', 'users', 'materials', 'questions'].includes(
+				meta.moduleName,
+			),
 		);
 	}
 
@@ -1727,7 +1793,7 @@ export class SyncService implements OnModuleInit {
 		if (meta.year !== null) return false;
 		return Boolean(
 			meta.moduleName &&
-				['branding', 'omr_templates'].includes(meta.moduleName),
+			['branding', 'omr_templates'].includes(meta.moduleName),
 		);
 	}
 
@@ -2909,10 +2975,10 @@ export class SyncService implements OnModuleInit {
 		}
 
 		if (meta.columns.some((c) => c.propertyName === 'createdAt')) {
-			qb.andWhere(
-				'(e.createdAt < :yearStart OR e.createdAt > :yearEnd)',
-				{ yearStart, yearEnd },
-			);
+			qb.andWhere('(e.createdAt < :yearStart OR e.createdAt > :yearEnd)', {
+				yearStart,
+				yearEnd,
+			});
 			return true;
 		}
 
@@ -3047,7 +3113,9 @@ export class SyncService implements OnModuleInit {
 			totalBytes,
 			totalMB,
 			freedBytes,
-			freedMB: dryRun ? 0 : Math.round((freedBytes / (1024 * 1024)) * 100) / 100,
+			freedMB: dryRun
+				? 0
+				: Math.round((freedBytes / (1024 * 1024)) * 100) / 100,
 			sample: candidates.slice(0, 20).map((c) => c.filename),
 		};
 	}
@@ -3424,8 +3492,12 @@ export class SyncService implements OnModuleInit {
 				}
 			}
 
-			const pushedRecords = Number(this.clientJob.results.push?.totalMoved ?? 0);
-			const pulledRecords = Number(this.clientJob.results.pull?.totalMoved ?? 0);
+			const pushedRecords = Number(
+				this.clientJob.results.push?.totalMoved ?? 0,
+			);
+			const pulledRecords = Number(
+				this.clientJob.results.pull?.totalMoved ?? 0,
+			);
 			const uploadedFiles = Number(
 				this.clientJob.results.upload_files?.uploaded ?? 0,
 			);

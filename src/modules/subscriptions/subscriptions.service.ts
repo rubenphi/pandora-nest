@@ -342,4 +342,26 @@ export class SubscriptionsService {
 		await this.subRepo.save(sub);
 		return this.getEntitlements(instituteId);
 	}
+
+	async redeemBetaCode(
+		instituteId: number,
+		code: string,
+		ownerEmail?: string,
+	): Promise<SubscriptionEntitlements> {
+		const expected = (process.env.BETA_PROMO_CODE || 'TEKEBETA2026').trim().toUpperCase();
+		const provided = String(code || '').trim().toUpperCase();
+		if (!provided || provided !== expected) {
+			throw new ForbiddenException({
+				code: 'INVALID_BETA_CODE',
+				message: 'El código promocional beta no es válido.',
+			});
+		}
+		return this.updatePlan(instituteId, {
+			planCode: 'BETA_TESTER_1Y',
+			status: 'active',
+			billingProvider: 'manual',
+			periodMonths: 12,
+			ownerEmail,
+		});
+	}
 }

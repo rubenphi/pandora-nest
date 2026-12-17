@@ -118,6 +118,19 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
 		maxStorageBytes: 20 * GB,
 		isAddon: true,
 	},
+	BETA_TESTER_1Y: {
+		code: 'BETA_TESTER_1Y',
+		name: 'Beta Tester (1 año gratis)',
+		description: '1 año gratis por participar en el programa de pruebas: hasta 50 docentes, Servidor LAN, sync BD y 3 GB en nube.',
+		priceMonthlyCop: 0,
+		priceYearlyCop: 0,
+		allowCloudSync: true,
+		allowCloudDbSync: true,
+		allowCloudFileSync: true,
+		allowLanServer: true,
+		maxTeachers: 50,
+		maxStorageBytes: 3 * GB,
+	},
 };
 
 export const TEACHER_ROLES = ['teacher', 'coordinator', 'admin', 'director'];

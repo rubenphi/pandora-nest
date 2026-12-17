@@ -3,13 +3,13 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { SyncFileManifest } from '../sync/entities/sync-file-manifest.entity';
 import { User } from '../users/user.entity';
 import { InstituteSubscription } from './entities/institute-subscription.entity';
-import { SubscriptionsController } from './subscriptions.controller';
+import { PrivacyController, SubscriptionsController } from './subscriptions.controller';
 import { SubscriptionsService } from './subscriptions.service';
 
 @Global()
 @Module({
 	imports: [TypeOrmModule.forFeature([InstituteSubscription, SyncFileManifest, User])],
-	controllers: [SubscriptionsController],
+	controllers: [SubscriptionsController, PrivacyController],
 	providers: [SubscriptionsService],
 	exports: [SubscriptionsService],
 })
