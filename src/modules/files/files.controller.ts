@@ -15,6 +15,7 @@ import {
 	Body,
 	Query,
 	Req,
+	Logger,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { createReadStream, existsSync } from 'fs';
@@ -29,7 +30,142 @@ import { Request, Response } from 'express';
 @ApiTags('Files Routes')
 @Controller('files')
 export class FilesController {
+	private readonly logger = new Logger(FilesController.name);
+
 	constructor(private readonly filesService: FilesService) {}
+
+	private buildNotFoundHtml(): string {
+		return `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Contenido no disponible</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: linear-gradient(145deg, #f8fafc 0%, #eef2ff 55%, #f1f5f9 100%);
+      --card-bg: rgba(255, 255, 255, 0.92);
+      --border: rgba(99, 102, 241, 0.24);
+      --text: #1e293b;
+      --muted: #64748b;
+      --accent: #6366f1;
+      --accent-soft: rgba(99, 102, 241, 0.12);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: linear-gradient(145deg, #131126 0%, #1d1838 60%, #16132b 100%);
+        --card-bg: rgba(29, 24, 56, 0.92);
+        --border: rgba(165, 180, 252, 0.22);
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --accent: #a5b4fc;
+        --accent-soft: rgba(129, 140, 248, 0.18);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      padding: 32px 24px;
+      border-radius: 22px;
+      background: var(--card-bg);
+      border: 1px dashed var(--border);
+      text-align: center;
+      box-shadow: 0 20px 45px -15px rgba(15, 23, 42, 0.18);
+    }
+    .icon-box {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 16px;
+      border-radius: 20px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .chip {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    p {
+      margin: 0 0 20px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    button {
+      border: 1px solid var(--border);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px 18px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon-box">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+        <line x1="12" y1="18" x2="12.01" y2="18"></line>
+      </svg>
+    </div>
+    <span class="chip">Solo versión local</span>
+    <h1>Archivo no disponible aquí</h1>
+    <p>Este recurso pertenece únicamente a la versión offline o aún no ha sido sincronizado en este servidor.</p>
+    <button type="button" onclick="window.close(); history.back();">Volver</button>
+  </div>
+</body>
+</html>`;
+	}
+
+	private handleMissingFile(
+		fileName: string,
+		req: Request | undefined,
+		res: Response,
+	): never | undefined {
+		this.logger.debug(`Archivo no encontrado en almacenamiento: ${fileName}`);
+		const accept = String(req?.headers?.accept || '');
+		if (accept.includes('text/html')) {
+			res
+				.status(HttpStatus.NOT_FOUND)
+				.type('text/html; charset=utf-8')
+				.send(this.buildNotFoundHtml());
+			return undefined;
+		}
+		throw new NotFoundException(
+			'El archivo solicitado solo está disponible en la versión local o no se encuentra en este servidor.',
+		);
+	}
 
 	@Get('export-storage-zip')
 	@ApiOperation({ summary: 'Export complete storage folder (sqlite data + uploads) as zip stream' })
@@ -141,6 +277,7 @@ export class FilesController {
 	async getTestScanFile(
 		@Param('quizId') quizId: string,
 		@Param('name') name: string,
+		@Req() req: Request,
 		@Res({ passthrough: true }) res: Response,
 	): Promise<StreamableFile> {
 		const safeQuiz = String(quizId || '').replace(/[/\\]/g, '');
@@ -151,7 +288,7 @@ export class FilesController {
 		} catch (err) {
 			const manifestRel = await this.filesService.findManifestRelativePathByFilename(safeName);
 			if (manifestRel) {
-				return this.streamRelativePath(manifestRel, res);
+				return this.streamRelativePath(manifestRel, res, req);
 			}
 			throw err;
 		}
@@ -192,6 +329,7 @@ export class FilesController {
 	@Get('uploads/OMR/templates/:name')
 	async getOmrTemplateFile(
 		@Param('name') name: string,
+		@Req() req: Request,
 		@Res({ passthrough: true }) res: Response,
 	): Promise<StreamableFile> {
 		const safeName = String(name || '').replace(/[/\\]/g, '');
@@ -201,7 +339,7 @@ export class FilesController {
 		} catch (err) {
 			const manifestRel = await this.filesService.findManifestRelativePathByFilename(safeName);
 			if (manifestRel) {
-				return this.streamRelativePath(manifestRel, res);
+				return this.streamRelativePath(manifestRel, res, req);
 			}
 			throw err;
 		}
@@ -211,6 +349,7 @@ export class FilesController {
 	async getSurveyScanFile(
 		@Param('id') id: string,
 		@Param('name') name: string,
+		@Req() req: Request,
 		@Res({ passthrough: true }) res: Response,
 	): Promise<StreamableFile> {
 		const safeId = String(id || '').replace(/[/\\]/g, '');
@@ -221,7 +360,7 @@ export class FilesController {
 		} catch (err) {
 			const manifestRel = await this.filesService.findManifestRelativePathByFilename(safeName);
 			if (manifestRel) {
-				return this.streamRelativePath(manifestRel, res);
+				return this.streamRelativePath(manifestRel, res, req);
 			}
 			throw err;
 		}
@@ -311,6 +450,7 @@ export class FilesController {
 	private async streamRelativePath(
 		relPath: string,
 		res: Response,
+		req?: Request,
 	): Promise<StreamableFile> {
 		const cleanRel = normalize(relPath || '')
 			.replace(/^(\.\.(\/|\\|$))+/, '')
@@ -329,7 +469,7 @@ export class FilesController {
 		}
 
 		if (!existsLocally && !existsRemotely) {
-			throw new NotFoundException(`The file ${basename(cleanRel)} does not exist`);
+			return this.handleMissingFile(basename(cleanRel), req, res) as any;
 		}
 
 		const safeName = basename(cleanRel);
@@ -365,12 +505,13 @@ export class FilesController {
 			throw new NotFoundException('Ruta de archivo inválida');
 		}
 		const relPath = `inst_${safeInst}/${cleanSubPath}`;
-		return this.streamRelativePath(relPath, res);
+		return this.streamRelativePath(relPath, res, req);
 	}
 
 	@Get('uploads/:name')
 	async getFile(
 		@Param('name') name: string,
+		@Req() req: Request,
 		@Res({ passthrough: true }) res: Response,
 	): Promise<StreamableFile> {
 		const safeName = String(name || '').replace(/[/\\]/g, '');
@@ -388,7 +529,7 @@ export class FilesController {
 			const manifestRel =
 				await this.filesService.findManifestRelativePathByFilename(safeName);
 			if (manifestRel) {
-				return this.streamRelativePath(manifestRel, res);
+				return this.streamRelativePath(manifestRel, res, req);
 			}
 		}
 		if (existsSync(filePath)) {
@@ -477,7 +618,7 @@ export class FilesController {
 			const file = createReadStream(filePath);
 			return new StreamableFile(file);
 		} else {
-			throw new NotFoundException(`The file ${name} does not exist`);
+			return this.handleMissingFile(name, req, res) as any;
 		}
 	}
 
