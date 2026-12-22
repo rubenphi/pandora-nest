@@ -26,6 +26,10 @@ import { TEACHER_ROLES } from '../subscriptions/plan-catalog';
 import { InvitationScope } from '../invitations/invitation-scopes';
 import { Course } from '../courses/course.entity'; // Already imported
 import { EnrollmentStatus, UserToCourse } from './userToCourse.entity';
+import {
+	invalidateUserCache,
+	invalidateAllowedCoursesCache,
+} from 'src/common/cache/request-cache.util';
 import { QueryUserCoursesDto } from './dto/query-users-courses.dto';
 import { QueryUserGroupsDto } from './dto/query-users-group.dto';
 import { UserToGroup } from './userToGroup.entity';
@@ -451,6 +455,7 @@ export class UsersService {
 						});
 						await this.userToCourseRepository.save(userToCourse);
 					}
+					invalidateAllowedCoursesCache(targetUser.id);
 				}
 				delete targetUser.password;
 			}
@@ -516,6 +521,7 @@ export class UsersService {
 		}
 
 		const saved = await this.userRepository.save(existingUser);
+		invalidateUserCache(userId);
 		delete (saved as any).password;
 		return saved;
 	}
@@ -544,6 +550,7 @@ export class UsersService {
 
 		userWithPassword.password = dto.newPassword;
 		await this.userRepository.save(userWithPassword);
+		invalidateUserCache(userId);
 		return { message: 'Contraseña actualizada correctamente' };
 	}
 
@@ -743,6 +750,7 @@ export class UsersService {
 				return saved;
 			},
 		);
+		invalidateUserCache(id);
 		delete returnUser.password;
 		return returnUser;
 	}
@@ -830,6 +838,10 @@ export class UsersService {
 			},
 		);
 		if (updated) {
+			invalidateUserCache(target.id);
+			if (actor.rol !== Role.SuperAdmin) {
+				invalidateUserCache(actor.id);
+			}
 			delete (updated as any).password;
 		}
 		return updated!;
@@ -846,6 +858,7 @@ export class UsersService {
 				);
 			});
 		this.userRepository.remove(user);
+		invalidateUserCache(id);
 	}
 
 	async getUserCourses(

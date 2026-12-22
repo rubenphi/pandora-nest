@@ -27,10 +27,11 @@ import { Quiz } from '../quizzes/quiz.entity';
 import { Question } from '../questions/question.entity';
 import { Option } from '../options/option.entity';
 import { Material } from '../materials/material.entity';
+import { Activity } from '../activities/activity.entity';
 import { CourseAccessService } from 'src/common/authorization/course-access.service';
 import { UserToCourse } from '../users/userToCourse.entity';
 import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
-import { IsNull } from 'typeorm';
+import { allowedCourseIdsCache } from 'src/common/cache/request-cache.util';
 
 @Injectable()
 export class LessonsService {
@@ -57,75 +58,137 @@ export class LessonsService {
 		private readonly userToCourseRepository: Repository<UserToCourse>,
 		@InjectRepository(CourseAreaTeacher)
 		private readonly courseAreaTeacherRepository: Repository<CourseAreaTeacher>,
+		@InjectRepository(Material)
+		private readonly materialRepository: Repository<Material>,
+		@InjectRepository(Activity)
+		private readonly activityRepository: Repository<Activity>,
+		@InjectRepository(Quiz)
+		private readonly quizRepository: Repository<Quiz>,
 	) {}
 
 	private async getAllowedCourseIds(user: User): Promise<number[] | null> {
 		if (this.courseAccessService.isStaff(user)) return null;
-		const userCourses: UserToCourse[] = await this.userToCourseRepository.find({
-			where: { user: { id: user.id }, active: true },
-			relations: ['course'],
-		});
+		const cacheKey = `${user.id}:${user.rol}`;
+		const cached = allowedCourseIdsCache.get(cacheKey);
+		if (cached !== undefined) return cached;
+
+		const userCourseRows = await this.userToCourseRepository
+			.createQueryBuilder('utc')
+			.select('utc.courseId', 'courseId')
+			.where('utc.userId = :userId', { userId: user.id })
+			.andWhere('utc.active = :active', { active: true })
+			.getRawMany<{ courseId: number }>();
+
 		const ids = new Set(
-			userCourses.map((uc) => uc.course?.id).filter((id): id is number => !!id),
+			userCourseRows
+				.map((r) => Number(r.courseId))
+				.filter((id) => Number.isFinite(id) && id > 0),
 		);
+
 		if (user.rol === Role.Teacher) {
-			const assignments = await this.courseAreaTeacherRepository.find({
-				where: [
-					{ teacher: { id: user.id }, active: true },
-					{ teacher: { id: user.id }, active: true, year: IsNull() },
-				],
-				relations: ['course'],
-			});
-			for (const a of assignments) {
-				if (a.course?.id) ids.add(a.course.id);
+			const assignmentRows = await this.courseAreaTeacherRepository
+				.createQueryBuilder('cat')
+				.select('cat.courseId', 'courseId')
+				.where('cat.teacherId = :teacherId', { teacherId: user.id })
+				.andWhere('cat.active = :active', { active: true })
+				.getRawMany<{ courseId: number }>();
+
+			for (const row of assignmentRows) {
+				const courseId = Number(row.courseId);
+				if (Number.isFinite(courseId) && courseId > 0) {
+					ids.add(courseId);
+				}
 			}
 		}
-		return Array.from(ids);
+
+		const result = Array.from(ids);
+		allowedCourseIdsCache.set(cacheKey, result);
+		return result;
 	}
 
 	async getLessons(queryLesson: QueryLessonDto, user: User): Promise<Lesson[]> {
 		const allowedCourseIds = await this.getAllowedCourseIds(user);
 		if (allowedCourseIds !== null) {
+			if (allowedCourseIds.length === 0) {
+				return [];
+			}
 			if (
 				queryLesson?.courseId &&
 				!allowedCourseIds.includes(queryLesson.courseId)
 			) {
 				return [];
 			}
-			queryLesson = {
-				...queryLesson,
-				courseId: queryLesson?.courseId ?? allowedCourseIds[0],
-			};
 		}
+
 		const effectiveInstId = resolveUserInstituteId(user, queryLesson?.instituteId);
-		if (queryLesson) {
-			return await this.lessonRepository.find({
-				where: {
-					year: queryLesson.year,
-					course: { id: queryLesson.courseId },
-					area: { id: queryLesson.areaId },
-					topic: queryLesson.topic
-						? ILike(`%${queryLesson.topic}%`)
-						: undefined,
-					date: queryLesson.date,
-					exist: queryLesson.exist,
-					period: { id: queryLesson.periodId },
-					institute: { id: effectiveInstId },
-					type: queryLesson.type as any, // Cast to any or LessonType if imported
-				},
-				relations: ['course', 'area', 'institute'],
-			});
-		} else {
-			return await this.lessonRepository.find({
-				where: {
-					institute: { id: effectiveInstId },
-					...(allowedCourseIds !== null
-						? { course: { id: In(allowedCourseIds) } }
-						: {}),
-				},
-				relations: ['course', 'area', 'institute'],
+		const qb = this.lessonRepository
+			.createQueryBuilder('lesson')
+			.leftJoin('lesson.course', 'course')
+			.leftJoin('lesson.area', 'area')
+			.leftJoin('lesson.institute', 'institute')
+			.select([
+				'lesson.id',
+				'lesson.topic',
+				'lesson.date',
+				'lesson.year',
+				'lesson.type',
+				'lesson.exist',
+				'course.id',
+				'course.name',
+				'area.id',
+				'area.name',
+				'institute.id',
+			]);
+
+		if (effectiveInstId !== undefined && effectiveInstId !== null) {
+			qb.andWhere('institute.id = :instituteId', {
+				instituteId: effectiveInstId,
 			});
 		}
+
+		if (allowedCourseIds !== null) {
+			if (queryLesson?.courseId) {
+				qb.andWhere('course.id = :courseId', {
+					courseId: queryLesson.courseId,
+				});
+			} else {
+				qb.andWhere('course.id IN (:...allowedCourseIds)', {
+					allowedCourseIds,
+				});
+			}
+		} else if (queryLesson?.courseId) {
+			qb.andWhere('course.id = :courseId', {
+				courseId: queryLesson.courseId,
+			});
+		}
+
+		if (queryLesson?.year !== undefined) {
+			qb.andWhere('lesson.year = :year', { year: queryLesson.year });
+		}
+		if (queryLesson?.areaId !== undefined) {
+			qb.andWhere('area.id = :areaId', { areaId: queryLesson.areaId });
+		}
+		if (queryLesson?.periodId !== undefined) {
+			qb.andWhere('lesson.periodId = :periodId', {
+				periodId: queryLesson.periodId,
+			});
+		}
+		if (queryLesson?.exist !== undefined) {
+			qb.andWhere('lesson.exist = :exist', { exist: queryLesson.exist });
+		}
+		if (queryLesson?.type) {
+			qb.andWhere('lesson.type = :type', { type: queryLesson.type });
+		}
+		if (queryLesson?.date) {
+			qb.andWhere('lesson.date = :date', { date: queryLesson.date });
+		}
+		if (queryLesson?.topic) {
+			qb.andWhere('LOWER(lesson.topic) LIKE LOWER(:topic)', {
+				topic: `%${queryLesson.topic}%`,
+			});
+		}
+
+		return await qb.getMany();
 	}
 
 	async getLesson(id: number, user: User): Promise<Lesson> {
@@ -144,28 +207,80 @@ export class LessonsService {
 		}
 		await this.courseAccessService.assertCourseAccess(lesson.course?.id, user);
 
-		// Resolver el contenido de cada LessonItem
-		const resolvedItems = await Promise.all(
-			lesson.items.map(async (item: LessonItem) => {
-				let content: any;
-				switch (item.contentType) {
-					case ContentType.QUIZ:
-						content = await this.quizzesService.findOne(item.contentId);
-						break;
-					case ContentType.ACTIVITY:
-						content = await this.activitiesService.findOne(item.contentId);
-						break;
-					case ContentType.MATERIAL:
-						content = await this.materialsService.findOne(item.contentId);
-						break;
-					default:
-						content = null; // O manejar un error si el tipo no es reconocido
-				}
-				return { ...item, content }; // Adjuntar el contenido resuelto al item
-			}),
-		);
+		const items = lesson.items || [];
+		const quizIds = items
+			.filter((i) => i.contentType === ContentType.QUIZ)
+			.map((i) => i.contentId);
+		const activityIds = items
+			.filter((i) => i.contentType === ContentType.ACTIVITY)
+			.map((i) => i.contentId);
+		const materialIds = items
+			.filter((i) => i.contentType === ContentType.MATERIAL)
+			.map((i) => i.contentId);
 
-		// Reemplazar los items originales con los items resueltos
+		const [quizzes, activities, materials] = await Promise.all([
+			quizIds.length
+				? this.quizRepository.find({
+						where: { id: In(quizIds) },
+						relations: [
+							'questions',
+							'questions.options',
+							'institute',
+							'lesson',
+							'lesson.course',
+							'lesson.area',
+						],
+					})
+				: Promise.resolve([]),
+			activityIds.length
+				? this.activityRepository.find({
+						where: { id: In(activityIds) },
+						relations: [
+							'criteria',
+							'lesson',
+							'institute',
+							'lesson.course',
+							'lesson.area',
+							'lesson.period',
+						],
+					})
+				: Promise.resolve([]),
+			materialIds.length
+				? this.materialRepository.find({
+						where: { id: In(materialIds) },
+						relations: [
+							'lesson',
+							'lesson.course',
+							'lesson.area',
+							'lesson.period',
+							'institute',
+						],
+					})
+				: Promise.resolve([]),
+		]);
+
+		const quizMap = new Map(quizzes.map((q) => [q.id, q]));
+		const activityMap = new Map(activities.map((a) => [a.id, a]));
+		const materialMap = new Map(materials.map((m) => [m.id, m]));
+
+		const resolvedItems = items.map((item: LessonItem) => {
+			let content: any = null;
+			switch (item.contentType) {
+				case ContentType.QUIZ:
+					content = quizMap.get(item.contentId) ?? null;
+					break;
+				case ContentType.ACTIVITY:
+					content = activityMap.get(item.contentId) ?? null;
+					break;
+				case ContentType.MATERIAL:
+					content = materialMap.get(item.contentId) ?? null;
+					break;
+				default:
+					content = null;
+			}
+			return { ...item, content };
+		});
+
 		(lesson as any).items = resolvedItems;
 
 		return lesson;
@@ -346,106 +461,116 @@ export class LessonsService {
 			relations: ['course', 'area', 'period', 'institute'],
 		});
 
-		const enrichedLessons = await Promise.all(
-			lessons.map(async (lesson) => {
-				const [materials, activities, quizWithQuestion] = await Promise.all([
-					this.getMaterialsForLesson(lesson.id),
-					this.getActivitiesForLesson(lesson.id),
-					this.getFirstQuestionForLesson(lesson.id),
-				]);
+		if (lessons.length === 0) {
+			return [];
+		}
 
-				return {
-					id: lesson.id,
-					topic: lesson.topic,
-					year: lesson.year,
-					date: lesson.date,
-					type: lesson.type,
-					exist: lesson.exist,
-					createdAt: lesson.createdAt,
-					updatedAt: lesson.updatedAt,
-					course: lesson.course,
-					area: lesson.area,
-					period: lesson.period,
-					institute: lesson.institute,
-					materials,
-					quizQuestion: quizWithQuestion,
-					activities,
-				};
+		const lessonIds = lessons.map((l) => l.id);
+
+		const [allMaterials, allActivities, allQuizzes] = await Promise.all([
+			this.materialRepository.find({
+				where: { lesson: { id: In(lessonIds) } },
+				relations: ['lesson', 'lesson.course', 'lesson.area', 'institute'],
+				order: { createdAt: 'ASC', id: 'ASC' },
 			}),
-		);
-
-		return enrichedLessons;
-	}
-
-	private async getMaterialsForLesson(lessonId: number): Promise<Material[]> {
-		return this.materialsService.findAll({ lessonId } as any);
-	}
-
-	private async getActivitiesForLesson(lessonId: number): Promise<any[]> {
-		const activities = await this.activitiesService.findAll({
-			lessonId,
-		} as any);
-		return Promise.all(
-			activities.map(async (activity) => {
-				const fullActivity = await this.activitiesService.findOne(activity.id);
-				return {
-					id: fullActivity.id,
-					title: fullActivity.title,
-					instructions: fullActivity.instructions,
-					classifications: fullActivity.classifications,
-					criteria: fullActivity.criteria.map((criterion) => ({
-						id: criterion.id,
-						description: criterion.description,
-						score: criterion.score,
-					})),
-				};
+			this.activityRepository.find({
+				where: { lesson: { id: In(lessonIds) } },
+				relations: ['criteria', 'lesson'],
 			}),
-		);
-	}
+			this.quizRepository.find({
+				where: { lesson: { id: In(lessonIds) } },
+				relations: ['lesson', 'questions', 'questions.options'],
+				order: { id: 'ASC' },
+			}),
+		]);
 
-	private async getFirstQuestionForLesson(
-		lessonId: number,
-	): Promise<any | null> {
-		const quizzes = await this.lessonRepository.findOne({
-			where: { id: lessonId },
-			relations: ['quizzes', 'quizzes.questions'],
+		const materialsByLesson = new Map<number, Material[]>();
+		for (const mat of allMaterials) {
+			const lid = mat.lesson?.id;
+			if (!lid) continue;
+			const list = materialsByLesson.get(lid) ?? [];
+			list.push(mat);
+			materialsByLesson.set(lid, list);
+		}
+
+		const activitiesByLesson = new Map<number, any[]>();
+		for (const act of allActivities) {
+			const lid = act.lesson?.id;
+			if (!lid) continue;
+			const list = activitiesByLesson.get(lid) ?? [];
+			list.push({
+				id: act.id,
+				title: act.title,
+				instructions: act.instructions,
+				classifications: act.classifications,
+				criteria: (act.criteria || []).map((criterion) => ({
+					id: criterion.id,
+					description: criterion.description,
+					score: criterion.score,
+				})),
+			});
+			activitiesByLesson.set(lid, list);
+		}
+
+		const quizzesByLesson = new Map<number, Quiz[]>();
+		for (const quiz of allQuizzes) {
+			const lid = quiz.lesson?.id;
+			if (!lid) continue;
+			const list = quizzesByLesson.get(lid) ?? [];
+			list.push(quiz);
+			quizzesByLesson.set(lid, list);
+		}
+
+		return lessons.map((lesson) => {
+			const lessonQuizzes = quizzesByLesson.get(lesson.id) ?? [];
+			let quizWithQuestion: any = null;
+			if (lessonQuizzes.length > 0) {
+				const sortedQuizzes = [...lessonQuizzes].sort((a, b) => a.id - b.id);
+				const firstQuiz = sortedQuizzes[0];
+				if (firstQuiz?.questions?.length) {
+					const sortedQuestions = [...firstQuiz.questions].sort(
+						(a, b) => a.id - b.id,
+					);
+					const firstQuestion = sortedQuestions[0];
+					if (firstQuestion) {
+						quizWithQuestion = {
+							id: firstQuestion.id,
+							title: firstQuestion.title,
+							sentence: firstQuestion.sentence,
+							points: firstQuestion.points,
+							photo: firstQuestion.photo,
+							visible: firstQuestion.visible,
+							available: firstQuestion.available,
+							exist: firstQuestion.exist,
+							options: (firstQuestion.options || []).map((option) => ({
+								id: option.id,
+								identifier: option.identifier,
+								sentence: option.sentence,
+								correct: option.correct,
+								exist: option.exist,
+							})),
+						};
+					}
+				}
+			}
+
+			return {
+				id: lesson.id,
+				topic: lesson.topic,
+				year: lesson.year,
+				date: lesson.date,
+				type: lesson.type,
+				exist: lesson.exist,
+				createdAt: lesson.createdAt,
+				updatedAt: lesson.updatedAt,
+				course: lesson.course,
+				area: lesson.area,
+				period: lesson.period,
+				institute: lesson.institute,
+				materials: materialsByLesson.get(lesson.id) ?? [],
+				quizQuestion: quizWithQuestion,
+				activities: activitiesByLesson.get(lesson.id) ?? [],
+			};
 		});
-
-		if (!quizzes?.quizzes?.length) return null;
-
-		const sortedQuizzes = [...quizzes.quizzes].sort((a, b) => a.id - b.id);
-		const firstQuiz = sortedQuizzes[0];
-
-		if (!firstQuiz?.questions?.length) return null;
-
-		const sortedQuestions = [...firstQuiz.questions].sort(
-			(a, b) => a.id - b.id,
-		);
-		const firstQuestion = sortedQuestions[0];
-
-		const questionWithOptions = await this.questionRepository.findOne({
-			where: { id: firstQuestion.id },
-			relations: ['options'],
-		});
-
-		if (!questionWithOptions) return null;
-
-		return {
-			id: questionWithOptions.id,
-			title: questionWithOptions.title,
-			sentence: questionWithOptions.sentence,
-			points: questionWithOptions.points,
-			photo: questionWithOptions.photo,
-			visible: questionWithOptions.visible,
-			available: questionWithOptions.available,
-			exist: questionWithOptions.exist,
-			options: questionWithOptions.options.map((option) => ({
-				id: option.id,
-				identifier: option.identifier,
-				sentence: option.sentence,
-				correct: option.correct,
-				exist: option.exist,
-			})),
-		};
 	}
 }

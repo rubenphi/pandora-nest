@@ -33,6 +33,7 @@ import { CourseAreaTeacher } from './course-area-teacher.entity';
 import { AssignAreaTeacherDto } from './dto/assign-area-teacher.dto';
 import { CourseArea } from './course-area.entity'; // New import
 import { CourseAreaWeeklyHours } from './course-area-weekly-hours.entity';
+import { invalidateAllowedCoursesCache } from 'src/common/cache/request-cache.util';
 import { CourseAccessService } from 'src/common/authorization/course-access.service';
 import { Sede } from '../sedes/sede.entity';
 import { EducationGradeLevel } from '../education-levels/education-grade-level.entity';
@@ -278,7 +279,9 @@ export class CoursesService {
 				yearAssignment.teacher = teacher;
 				yearAssignment.active = requestedActive;
 				yearAssignment.year = requestedYear;
-				return await this.courseAreaTeacherRepository.save(yearAssignment);
+				const saved = await this.courseAreaTeacherRepository.save(yearAssignment);
+				invalidateAllowedCoursesCache(teacher?.id);
+				return saved;
 			}
 
 			const newYearAssignment = this.courseAreaTeacherRepository.create({
@@ -289,7 +292,9 @@ export class CoursesService {
 				year: requestedYear,
 			});
 
-			return await this.courseAreaTeacherRepository.save(newYearAssignment);
+			const saved = await this.courseAreaTeacherRepository.save(newYearAssignment);
+			invalidateAllowedCoursesCache(teacher?.id);
+			return saved;
 		}
 
 		const assignmentWhere: any = {
@@ -308,7 +313,9 @@ export class CoursesService {
 		if (assignment) {
 			assignment.teacher = teacher;
 			assignment.active = requestedActive;
-			return await this.courseAreaTeacherRepository.save(assignment);
+			const saved = await this.courseAreaTeacherRepository.save(assignment);
+			invalidateAllowedCoursesCache(teacher?.id);
+			return saved;
 		}
 
 		// If an assignment exists for this course+area in a different year, reuse it
@@ -321,7 +328,9 @@ export class CoursesService {
 		if (legacyAssignment) {
 			legacyAssignment.teacher = teacher;
 			legacyAssignment.active = requestedActive;
-			return await this.courseAreaTeacherRepository.save(legacyAssignment);
+			const saved = await this.courseAreaTeacherRepository.save(legacyAssignment);
+			invalidateAllowedCoursesCache(teacher?.id);
+			return saved;
 		}
 
 		const newAssignment = this.courseAreaTeacherRepository.create({
@@ -331,7 +340,9 @@ export class CoursesService {
 			active: requestedActive,
 		});
 
-		return await this.courseAreaTeacherRepository.save(newAssignment);
+		const saved = await this.courseAreaTeacherRepository.save(newAssignment);
+		invalidateAllowedCoursesCache(teacher?.id);
+		return saved;
 	}
 
 	async deleteAreaTeacher(
@@ -354,6 +365,7 @@ export class CoursesService {
 		}
 
 		await this.courseAreaTeacherRepository.remove(assignment);
+		invalidateAllowedCoursesCache();
 	}
 
 	async updateCourseAreaTeacher(
@@ -393,7 +405,9 @@ export class CoursesService {
 			}
 		}
 
-		return await this.courseAreaTeacherRepository.save(assignment);
+		const saved = await this.courseAreaTeacherRepository.save(assignment);
+		invalidateAllowedCoursesCache();
+		return saved;
 	}
 
 	async getTeacherAssignments(
@@ -1139,6 +1153,7 @@ export class CoursesService {
 				});
 				await this.userToCourseRepository.save(newAssignment);
 			}
+			invalidateAllowedCoursesCache(userToAdd.userId);
 		}
 
 		// Return a success message or the updated list of assignments if needed
@@ -1181,6 +1196,7 @@ export class CoursesService {
 			});
 
 		await this.userToCourseRepository.remove(userToDeleteFromCourse);
+		invalidateAllowedCoursesCache(userToDelete.id);
 
 		return userToDeleteFromCourse;
 	}

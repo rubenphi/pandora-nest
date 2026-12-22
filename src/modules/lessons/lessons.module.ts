@@ -18,6 +18,9 @@ import { Option } from '../options/option.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
 import { CourseAreaTeacher } from '../courses/course-area-teacher.entity';
 import { CourseAccessModule } from 'src/common/authorization/course-access.module';
+import { Material } from '../materials/material.entity';
+import { Activity } from '../activities/activity.entity';
+import { Quiz } from '../quizzes/quiz.entity';
 
 @Module({
 	imports: [
@@ -31,6 +34,9 @@ import { CourseAccessModule } from 'src/common/authorization/course-access.modul
 			Option,
 			UserToCourse,
 			CourseAreaTeacher,
+			Material,
+			Activity,
+			Quiz,
 		]),
 		ActivitiesModule,
 		QuizzesModule,

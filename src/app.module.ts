@@ -56,6 +56,7 @@ import { AddInstituteIdToSyncFileManifest1796800000002 } from './database/migrat
 import { AddSurveyVisibilityAndOwnership1796900000000 } from './database/migrations/1796900000000-AddSurveyVisibilityAndOwnership';
 import { AddPromoCodesAndPaymentTransactions1797000000000 } from './database/migrations/1797000000000-AddPromoCodesAndPaymentTransactions';
 import { AddAiCreditsToSubscriptions1797100000000 } from './database/migrations/1797100000000-AddAiCreditsToSubscriptions';
+import { AddPerformanceIndexes1797200000000 } from './database/migrations/1797200000000-AddPerformanceIndexes';
 
 @Module({
 	imports: [
@@ -106,6 +107,7 @@ import { AddAiCreditsToSubscriptions1797100000000 } from './database/migrations/
 							AddSurveyVisibilityAndOwnership1796900000000,
 							AddPromoCodesAndPaymentTransactions1797000000000,
 							AddAiCreditsToSubscriptions1797100000000,
+							AddPerformanceIndexes1797200000000,
 						],
 						migrationsRun: true,
 					};
@@ -128,8 +130,13 @@ import { AddAiCreditsToSubscriptions1797100000000 } from './database/migrations/
 								port: parseInt(configService.get<string>('DB_PORT'), 10) || 5432,
 						  }),
 					...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+					extra: {
+						max: 10,
+						idleTimeoutMillis: 30000,
+						connectionTimeoutMillis: 10000,
+					},
 					synchronize:
-						(configService.get<string>('DB_SYNCHRONIZE') || process.env.DB_SYNCHRONIZE || 'true').toLowerCase() === 'true',
+						(configService.get<string>('DB_SYNCHRONIZE') || process.env.DB_SYNCHRONIZE || 'false').toLowerCase() === 'true',
 					dropSchema: false,
 					entities,
 					migrations: [
@@ -143,6 +150,7 @@ import { AddAiCreditsToSubscriptions1797100000000 } from './database/migrations/
 						AddSurveyVisibilityAndOwnership1796900000000,
 						AddPromoCodesAndPaymentTransactions1797000000000,
 						AddAiCreditsToSubscriptions1797100000000,
+						AddPerformanceIndexes1797200000000,
 					],
 					migrationsRun: true,
 					retryAttempts: 3,
