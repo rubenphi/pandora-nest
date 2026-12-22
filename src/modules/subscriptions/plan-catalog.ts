@@ -10,6 +10,8 @@ export interface PlanDefinition {
 	allowLanServer: boolean;
 	maxTeachers: number | null; // null = unlimited
 	maxStorageBytes: number;
+	maxAiCreditsPerMonth: number;
+	aiCreditsIsOneTime?: boolean;
 	isAddon?: boolean;
 }
 
@@ -19,7 +21,8 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
 	FREE_TRIAL: {
 		code: 'FREE_TRIAL',
 		name: 'Prueba Gratuita (6 meses)',
-		description: 'Prueba completa para rectores y docentes: hasta 50 docentes, Servidor LAN y sync de datos en nube (sin archivos). Al vencer pasa a Solo Lectura + Exportación.',
+		description:
+			'Prueba completa para rectores y docentes: hasta 50 docentes, Servidor LAN, sync de datos en nube (sin archivos) y 40 llamados de IA de prueba. Al vencer pasa a Solo Lectura + Exportación.',
 		priceMonthlyCop: 0,
 		priceYearlyCop: 0,
 		allowCloudSync: true,
@@ -28,6 +31,8 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
 		allowLanServer: true,
 		maxTeachers: 50,
 		maxStorageBytes: 0,
+		maxAiCreditsPerMonth: 40,
+		aiCreditsIsOneTime: true,
 	},
 	LOCAL_TEACHER: {
 		code: 'LOCAL_TEACHER',
@@ -39,6 +44,7 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
 		allowLanServer: false,
 		maxTeachers: 1,
 		maxStorageBytes: 0,
+		maxAiCreditsPerMonth: 0,
 	},
 	CLOUD_TEACHER_3G: {
 		code: 'CLOUD_TEACHER_3G',
@@ -50,28 +56,33 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
 		allowLanServer: false,
 		maxTeachers: 1,
 		maxStorageBytes: 3 * GB,
+		maxAiCreditsPerMonth: 70,
 	},
 	CLOUD_TEACHER_10G: {
 		code: 'CLOUD_TEACHER_10G',
 		name: 'Docente Nube Plus',
-		description: 'Docente individual con múltiples asignaturas + 10 GB en nube.',
+		description:
+			'Docente individual con múltiples asignaturas + 10 GB en nube.',
 		priceMonthlyCop: 19000,
 		priceYearlyCop: 180000,
 		allowCloudSync: true,
 		allowLanServer: false,
 		maxTeachers: 1,
 		maxStorageBytes: 10 * GB,
+		maxAiCreditsPerMonth: 140,
 	},
 	LAN_SCHOOL: {
 		code: 'LAN_SCHOOL',
 		name: 'Institución LAN',
-		description: 'Servidor local en el colegio; varios docentes/admins sin nube.',
+		description:
+			'Servidor local en el colegio; varios docentes/admins sin nube.',
 		priceMonthlyCop: 49000,
 		priceYearlyCop: 490000,
 		allowCloudSync: false,
 		allowLanServer: true,
 		maxTeachers: null,
 		maxStorageBytes: 0,
+		maxAiCreditsPerMonth: 150,
 	},
 	CLOUD_SCHOOL_20G: {
 		code: 'CLOUD_SCHOOL_20G',
@@ -83,6 +94,7 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
 		allowLanServer: true,
 		maxTeachers: null,
 		maxStorageBytes: 20 * GB,
+		maxAiCreditsPerMonth: 450,
 	},
 	CLOUD_SCHOOL_60G: {
 		code: 'CLOUD_SCHOOL_60G',
@@ -94,6 +106,7 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
 		allowLanServer: true,
 		maxTeachers: null,
 		maxStorageBytes: 60 * GB,
+		maxAiCreditsPerMonth: 1000,
 	},
 	CLOUD_SCHOOL_150G: {
 		code: 'CLOUD_SCHOOL_150G',
@@ -105,6 +118,7 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
 		allowLanServer: true,
 		maxTeachers: null,
 		maxStorageBytes: 150 * GB,
+		maxAiCreditsPerMonth: 2400,
 	},
 	ADDON_STORAGE_20G: {
 		code: 'ADDON_STORAGE_20G',
@@ -116,12 +130,14 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
 		allowLanServer: false,
 		maxTeachers: null,
 		maxStorageBytes: 20 * GB,
+		maxAiCreditsPerMonth: 0,
 		isAddon: true,
 	},
 	BETA_TESTER_1Y: {
 		code: 'BETA_TESTER_1Y',
 		name: 'Beta Tester (1 año gratis)',
-		description: '1 año gratis por participar en el programa de pruebas: hasta 50 docentes, Servidor LAN, sync BD y 3 GB en nube.',
+		description:
+			'1 año gratis por participar en el programa de pruebas: hasta 50 docentes, Servidor LAN, sync BD y 3 GB en nube.',
 		priceMonthlyCop: 0,
 		priceYearlyCop: 0,
 		allowCloudSync: true,
@@ -130,6 +146,7 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
 		allowLanServer: true,
 		maxTeachers: 50,
 		maxStorageBytes: 3 * GB,
+		maxAiCreditsPerMonth: 80,
 	},
 };
 

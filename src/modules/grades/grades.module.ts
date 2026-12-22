@@ -13,6 +13,8 @@ import { ActivityEvidence } from '../activity-evidences/activity-evidence.entity
 import { StudentCriterionScore } from '../student-criterion-scores/student-criterion-score.entity';
 import { Answer } from '../answers/answer.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
+import { Course } from '../courses/course.entity';
+import { Reinforcement } from '../reinforcement/reinforcement.entity';
 import { PeriodReportsModule } from '../period-reports/period-reports.module';
 
 @Module({
@@ -29,6 +31,8 @@ import { PeriodReportsModule } from '../period-reports/period-reports.module';
 			StudentCriterionScore,
 			Answer,
 			UserToCourse,
+			Course,
+			Reinforcement,
 		]),
 		forwardRef(() => PeriodReportsModule),
 	],

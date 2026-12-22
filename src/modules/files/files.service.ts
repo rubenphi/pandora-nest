@@ -427,6 +427,93 @@ export class FilesService {
 		};
 	}
 
+	async saveBase64File(params: {
+		base64: string;
+		mimeType?: string;
+		fileName?: string;
+		module?: string | null;
+		instituteId?: number | null;
+	}): Promise<{ filename: string; url: string; deduplicated: boolean }> {
+		const rawBase64 = String(params.base64 || '')
+			.replace(/^data:[^;]+;base64,/i, '')
+			.trim();
+		if (!rawBase64) {
+			throw new BadRequestException('Imagen base64 no recibida.');
+		}
+		const buf = Buffer.from(rawBase64, 'base64');
+		if (!buf.length) {
+			throw new BadRequestException('La imagen base64 está vacía.');
+		}
+
+		const mimeType = params.mimeType || 'image/png';
+		const extFromName = params.fileName ? extname(params.fileName) : '';
+		const extFromMime = mimeType.includes('jpeg') || mimeType.includes('jpg')
+			? '.jpg'
+			: mimeType.includes('webp')
+				? '.webp'
+				: '.png';
+		const ext = extFromName || extFromMime;
+		const randomName = Array(32)
+			.fill(null)
+			.map(() => Math.round(Math.random() * 16).toString(16))
+			.join('');
+		const filename = `${randomName}${ext}`;
+		const targetModule = this.resolveUploadModule(params.module);
+		const instId = params.instituteId ? Number(params.instituteId) : 1;
+		const relPath = `inst_${instId}/${targetModule}/${filename}`;
+		const targetDir = getStructuredUploadsDir({
+			instituteId: instId,
+			moduleName: targetModule,
+		});
+		const targetPath = join(targetDir, filename);
+
+		const sha256 = createHash('sha256').update(buf).digest('hex');
+		if (this.dataSource) {
+			try {
+				const manifestRepo = this.dataSource.getRepository(SyncFileManifest);
+				const existing = await manifestRepo.findOne({
+					where: { sha256, instituteId: instId },
+				});
+				if (existing && existing.relativePath) {
+					const existingExists = this.cloudStorage?.isGcsEnabled()
+						? await this.cloudStorage.exists(existing.relativePath)
+						: existsSync(join(this.getUploadDir(), existing.relativePath));
+					if (existingExists) {
+						return {
+							filename: basename(existing.relativePath),
+							url: `files/uploads/${existing.relativePath.replace(/\\/g, '/')}`,
+							deduplicated: true,
+						};
+					}
+				}
+			} catch (_) {}
+		}
+
+		if (this.cloudStorage?.isGcsEnabled()) {
+			await this.cloudStorage.uploadBuffer(relPath, buf, mimeType);
+		} else {
+			writeFileSync(targetPath, buf);
+		}
+
+		try {
+			await this.registerFileManifest({
+				instituteId: instId,
+				sha256,
+				relativePath: relPath,
+				filename,
+				mimeType,
+				size: buf.length,
+				moduleName: targetModule,
+			});
+		} catch (_) {}
+
+		return {
+			filename,
+			url: `files/uploads/${relPath}`,
+			deduplicated: false,
+		};
+	}
+
 	createMulterOptions(): MulterModuleOptions {
 		return {
 			storage: diskStorage({

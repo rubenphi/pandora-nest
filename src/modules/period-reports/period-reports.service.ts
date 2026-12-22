@@ -14,7 +14,7 @@ import { join } from 'path';
 import { jsPDF } from 'jspdf';
 import { getUploadsDir } from '../../common/utils/paths.util';
 import { isGlobalAdmin } from '../../common/utils/tenant.util';
-import { Role } from '../auth/roles.decorator';
+import { isSchoolAdmin, Role } from '../auth/roles.decorator';
 import { User } from '../users/user.entity';
 import { UserGuardian } from '../users/user-guardian.entity';
 import { Course } from '../courses/course.entity';
@@ -1339,8 +1339,28 @@ export class PeriodReportsService {
 
 		const autoCreatedSubjectSnapshots: any[] = [];
 		// Si el coordinador/admin/director confirma, crear snapshots faltantes desde notas existentes
+		// y si dto.regenerate es true, actualizar filas no editadas manualmente por coordinación.
 		for (const area of areas) {
-			if (sheetByArea.has(area.id)) continue;
+			const existingSheet = sheetByArea.get(area.id);
+			if (existingSheet) {
+				if (dto.regenerate) {
+					const current = await this.computeAverages(dto.courseId, dto.periodId, dto.year, area.id);
+					const toUpdate: PeriodReportSheetStudent[] = [];
+					for (const row of existingSheet.students || []) {
+						if (row.editedByCoordinator) continue;
+						const sid = row.student?.id;
+						if (!sid) continue;
+						const nextVal = current.has(sid) && current.get(sid) != null ? Number(current.get(sid)) : null;
+						if (row.reportedAverage !== nextVal || row.sourceAverage !== nextVal) {
+							row.reportedAverage = nextVal;
+							row.sourceAverage = nextVal;
+							toUpdate.push(row);
+						}
+					}
+					if (toUpdate.length) await this.sheetStudentRepo.save(toUpdate);
+				}
+				continue;
+			}
 			const current = await this.computeAverages(dto.courseId, dto.periodId, dto.year, area.id);
 			let sheet = this.sheetRepo.create({
 				institute: course.institute,
@@ -1680,13 +1700,17 @@ export class PeriodReportsService {
 	}
 
 	// Cierre explícito e idempotente de periodos vencidos. GET /status solo consulta.
+	// Admin y SuperAdmin pueden generar/finalizar en cualquier momento sin importar la fecha de cierre.
 	async finalizeDueReports(dto: GeneratePeriodReportsDto, user: User) {
-		const deadline = await this.getCurrentDeadline(dto.courseId, dto.periodId, dto.year, user);
-		if (!deadline) {
-			throw new BadRequestException('No hay fecha límite configurada para este periodo');
-		}
-		if (new Date(deadline.deadlineAt).getTime() > Date.now()) {
-			throw new BadRequestException('La fecha límite aún no ha vencido');
+		const isAdminOrSuper = isSchoolAdmin(user?.rol);
+		if (!isAdminOrSuper) {
+			const deadline = await this.getCurrentDeadline(dto.courseId, dto.periodId, dto.year, user);
+			if (!deadline) {
+				throw new BadRequestException('No hay fecha límite configurada para este periodo');
+			}
+			if (new Date(deadline.deadlineAt).getTime() > Date.now()) {
+				throw new BadRequestException('La fecha límite aún no ha vencido');
+			}
 		}
 		const status = await this.getStatus(dto.courseId, dto.periodId, dto.year, user);
 		if (status.hasOfficial) {
@@ -2748,7 +2772,7 @@ export class PeriodReportsService {
 
 		const editableUntil = dto.editableUntil ? new Date(dto.editableUntil) : (bank?.editableUntil ?? null);
 		const isPastDeadline = !!editableUntil && new Date() > editableUntil;
-		if (bank && (bank.status === 'CLOSED' || isPastDeadline)) {
+		if (!isSchoolAdmin(user?.rol) && bank && (bank.status === 'CLOSED' || isPastDeadline)) {
 			const hasAuth = !!dto.authCode;
 			if (!hasAuth) throw new ForbiddenException('El banco está cerrado o la fecha de edición venció. Se requiere autorización para editarlo.');
 			await this.invitationsService.consumeOrFail({

@@ -180,6 +180,18 @@ export class AppInitializerService implements OnApplicationBootstrap {
 		} catch (error) {
 			this.logger.warn('No se pudo verificar bancos de códigos de reportes:', error);
 		}
+
+		try {
+			await this.ensureInstituteSubscriptionsTable();
+		} catch (error) {
+			this.logger.warn('No se pudo verificar la tabla institute_subscriptions:', error);
+		}
+
+		try {
+			await this.ensureUserGuardianTable();
+		} catch (error) {
+			this.logger.warn('No se pudo verificar la tabla user_guardian:', error);
+		}
 	}
 
 	/**
@@ -978,6 +990,98 @@ export class AppInitializerService implements OnApplicationBootstrap {
 					CONSTRAINT "FK_lp_lesson" FOREIGN KEY ("lessonId") REFERENCES "lesson" ("id") ON DELETE CASCADE,
 					CONSTRAINT "FK_lp_template" FOREIGN KEY ("templateId") REFERENCES "lesson_plan_templates" ("id") ON DELETE CASCADE,
 					CONSTRAINT "FK_lp_teacher" FOREIGN KEY ("teacherId") REFERENCES "user" ("id") ON DELETE SET NULL
+				);
+			`);
+		}
+	}
+
+	private async ensureInstituteSubscriptionsTable() {
+		const isPostgres = this.dataSource.options.type === 'postgres';
+		if (isPostgres) {
+			await this.dataSource.query(`
+				CREATE TABLE IF NOT EXISTS "institute_subscriptions" (
+					"id" SERIAL PRIMARY KEY,
+					"instituteId" integer NOT NULL UNIQUE,
+					"planCode" varchar(50) NOT NULL DEFAULT 'FREE_TRIAL',
+					"status" varchar(30) NOT NULL DEFAULT 'trial',
+					"billingProvider" varchar(30) NOT NULL DEFAULT 'none',
+					"playStorePurchaseToken" varchar(255),
+					"ownerEmail" varchar(255),
+					"currentPeriodStart" TIMESTAMP,
+					"currentPeriodEnd" TIMESTAMP,
+					"graceUntil" TIMESTAMP,
+					"extraStorageBytes" bigint NOT NULL DEFAULT 0,
+					"maxTeachersOverride" integer,
+					"maxStorageBytesOverride" bigint,
+					"createdAt" TIMESTAMP NOT NULL DEFAULT now(),
+					"updatedAt" TIMESTAMP NOT NULL DEFAULT now()
+				);
+			`);
+			await this.dataSource.query(`
+				CREATE INDEX IF NOT EXISTS "IDX_institute_subscriptions_ownerEmail"
+				ON "institute_subscriptions" ("ownerEmail");
+			`);
+		} else {
+			await this.dataSource.query(`
+				CREATE TABLE IF NOT EXISTS "institute_subscriptions" (
+					"id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+					"instituteId" integer NOT NULL UNIQUE,
+					"planCode" varchar(50) NOT NULL DEFAULT 'FREE_TRIAL',
+					"status" varchar(30) NOT NULL DEFAULT 'trial',
+					"billingProvider" varchar(30) NOT NULL DEFAULT 'none',
+					"playStorePurchaseToken" varchar(255),
+					"ownerEmail" varchar(255),
+					"currentPeriodStart" datetime,
+					"currentPeriodEnd" datetime,
+					"graceUntil" datetime,
+					"extraStorageBytes" bigint NOT NULL DEFAULT (0),
+					"maxTeachersOverride" integer,
+					"maxStorageBytesOverride" bigint,
+					"createdAt" datetime NOT NULL DEFAULT (datetime('now')),
+					"updatedAt" datetime NOT NULL DEFAULT (datetime('now'))
+				);
+			`);
+			await this.dataSource.query(`
+				CREATE INDEX IF NOT EXISTS "IDX_institute_subscriptions_ownerEmail"
+				ON "institute_subscriptions" ("ownerEmail");
+			`);
+		}
+	}
+
+	private async ensureUserGuardianTable() {
+		const isPostgres = this.dataSource.options.type === 'postgres';
+		if (isPostgres) {
+			await this.dataSource.query(`
+				CREATE TABLE IF NOT EXISTS "user_guardian" (
+					"id" SERIAL PRIMARY KEY,
+					"guardianId" integer,
+					"studentId" integer,
+					"relationship" varchar(60) NOT NULL DEFAULT 'Acudiente',
+					"active" boolean NOT NULL DEFAULT true,
+					"createdAt" TIMESTAMP NOT NULL DEFAULT now(),
+					"updatedAt" TIMESTAMP NOT NULL DEFAULT now(),
+					"syncUuid" varchar(36),
+					"originDeviceId" varchar(64),
+					"deletedAt" TIMESTAMP,
+					CONSTRAINT "FK_user_guardian_guardian" FOREIGN KEY ("guardianId") REFERENCES "user" ("id") ON DELETE CASCADE,
+					CONSTRAINT "FK_user_guardian_student" FOREIGN KEY ("studentId") REFERENCES "user" ("id") ON DELETE CASCADE
+				);
+			`);
+		} else {
+			await this.dataSource.query(`
+				CREATE TABLE IF NOT EXISTS "user_guardian" (
+					"id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+					"guardianId" integer,
+					"studentId" integer,
+					"relationship" varchar(60) NOT NULL DEFAULT 'Acudiente',
+					"active" boolean NOT NULL DEFAULT (1),
+					"createdAt" datetime NOT NULL DEFAULT (datetime('now')),
+					"updatedAt" datetime NOT NULL DEFAULT (datetime('now')),
+					"syncUuid" varchar(36),
+					"originDeviceId" varchar(64),
+					"deletedAt" datetime,
+					CONSTRAINT "FK_user_guardian_guardian" FOREIGN KEY ("guardianId") REFERENCES "user" ("id") ON DELETE CASCADE,
+					CONSTRAINT "FK_user_guardian_student" FOREIGN KEY ("studentId") REFERENCES "user" ("id") ON DELETE CASCADE
 				);
 			`);
 		}

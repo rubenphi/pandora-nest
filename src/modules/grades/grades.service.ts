@@ -25,6 +25,10 @@ import { ActivityEvidence } from '../activity-evidences/activity-evidence.entity
 import { StudentCriterionScore } from '../student-criterion-scores/student-criterion-score.entity';
 import { Answer } from '../answers/answer.entity';
 import { UserToCourse } from '../users/userToCourse.entity';
+import { Course } from '../courses/course.entity';
+import { LessonType } from '../lessons/lesson.entity';
+import { Reinforcement } from '../reinforcement/reinforcement.entity';
+import { getAcademicYearConfig } from '../institutes/academic-config.util';
 import { PeriodReportsService } from '../period-reports/period-reports.service';
 
 @Injectable()
@@ -50,6 +54,10 @@ export class GradesService {
 		private readonly answerRepository: Repository<Answer>,
 		@InjectRepository(UserToCourse)
 		private readonly userToCourseRepository: Repository<UserToCourse>,
+		@InjectRepository(Course)
+		private readonly courseRepository: Repository<Course>,
+		@InjectRepository(Reinforcement)
+		private readonly reinforcementRepository: Repository<Reinforcement>,
 		@Inject(forwardRef(() => PeriodReportsService))
 		private readonly periodReportsService: PeriodReportsService,
 	) {}
@@ -550,28 +558,60 @@ export class GradesService {
 		const lessonWhere: any = { course: { id: courseId }, year };
 		if (areaId) lessonWhere.area = { id: areaId };
 
-		const quizIds = (
-			await this.quizRepository.find({
+		const [quizzes, activities, course] = await Promise.all([
+			this.quizRepository.find({
 				where: { lesson: lessonWhere },
-				select: { id: true },
-			})
-		).map((q) => q.id);
+				relations: ['lesson'],
+				select: { id: true, lesson: { id: true, type: true } },
+			}),
+			this.activityRepository.find({
+				where: { lesson: lessonWhere },
+				relations: ['lesson'],
+				select: { id: true, lesson: { id: true, type: true } },
+			}),
+			this.courseRepository.findOne({
+				where: { id: courseId },
+				relations: ['institute'],
+			}),
+		]);
 
-		const activityIds = (
-			await this.activityRepository.find({
-				where: { lesson: lessonWhere },
-				select: { id: true },
-			})
-		).map((a) => a.id);
+		const quizIds = quizzes.map((q) => q.id);
+		const activityIds = activities.map((a) => a.id);
 
 		if (quizIds.length === 0 && activityIds.length === 0) {
 			return [];
 		}
 
-		const grades = await this.gradeRepository
+		const itemLessonType = new Map<string, LessonType>();
+		for (const q of quizzes) {
+			itemLessonType.set(`quiz:${q.id}`, q.lesson?.type || LessonType.STANDARD);
+		}
+		for (const a of activities) {
+			itemLessonType.set(`activity:${a.id}`, a.lesson?.type || LessonType.STANDARD);
+		}
+
+		const yearConfig = getAcademicYearConfig(course?.institute?.academicConfig, year);
+		const dw = yearConfig?.dimensionWeights;
+		const saber = Number(dw?.saber ?? 33.33);
+		const hacer = Number(dw?.hacer ?? 33.33);
+		const ser = Number(dw?.ser ?? 33.34);
+		const totalWeight = saber + hacer + ser > 0 ? saber + hacer + ser : 100;
+
+		const rl = yearConfig?.recoveryLimits;
+		const rawMaxReinf = Number(rl?.maxReinforcementGrade ?? 4.0);
+		const rawMaxRem = Number(rl?.maxRemedialGrade ?? 4.0);
+		const maxReinforcementGrade =
+			!isNaN(rawMaxReinf) && rawMaxReinf > 0 ? rawMaxReinf : 4.0;
+		const maxRemedialGrade =
+			!isNaN(rawMaxRem) && rawMaxRem > 0 ? rawMaxRem : 4.0;
+
+		const rawGrades = await this.gradeRepository
 			.createQueryBuilder('grade')
 			.select('grade.userId', 'studentId')
-			.addSelect('AVG(grade.grade)', 'average')
+			.addSelect('grade.gradableType', 'gradableType')
+			.addSelect('grade.gradableId', 'gradableId')
+			.addSelect('grade.classification', 'classification')
+			.addSelect('grade.grade', 'grade')
 			.where('grade.periodId = :periodId', { periodId })
 			.andWhere('grade.grade IS NOT NULL')
 			.andWhere(
@@ -597,13 +637,110 @@ export class GradesService {
 					}
 				}),
 			)
-			.groupBy('grade.userId')
 			.getRawMany();
 
-		return grades.map((g) => ({
-			studentId: parseInt(g.studentId),
-			average: parseFloat(g.average),
-		}));
+		if (rawGrades.length === 0) {
+			return [];
+		}
+
+		const reinfWhere: any = {
+			course: { id: courseId },
+			period: { id: periodId },
+			year,
+		};
+		if (areaId) reinfWhere.area = { id: areaId };
+		const reinforcements = await this.reinforcementRepository.find({
+			where: reinfWhere,
+			relations: ['student', 'lesson'],
+		});
+
+		const reinforcementStudents = new Set<number>();
+		const remedialStudents = new Set<number>();
+		for (const r of reinforcements) {
+			const sid = Number(r.student?.id);
+			if (!sid) continue;
+			if (r.lesson?.type === LessonType.REINFORCEMENT) {
+				reinforcementStudents.add(sid);
+			} else if (r.lesson?.type === LessonType.REMEDIAL) {
+				remedialStudents.add(sid);
+			}
+		}
+
+		type DimBuckets = {
+			knowledge: number[];
+			execution: number[];
+			behavior: number[];
+		};
+		const emptyBuckets = (): DimBuckets => ({
+			knowledge: [],
+			execution: [],
+			behavior: [],
+		});
+		const byStudent = new Map<
+			number,
+			Record<LessonType, DimBuckets>
+		>();
+
+		for (const row of rawGrades) {
+			const studentId = parseInt(row.studentId, 10);
+			const numGrade = Number(row.grade);
+			if (!studentId || isNaN(numGrade)) continue;
+			const roundedGrade = Math.round(numGrade * 100) / 100;
+			const lessonType =
+				itemLessonType.get(`${row.gradableType}:${row.gradableId}`) ||
+				LessonType.STANDARD;
+			const cls = String(row.classification || 'execution') as keyof DimBuckets;
+
+			let studentMap = byStudent.get(studentId);
+			if (!studentMap) {
+				studentMap = {
+					[LessonType.STANDARD]: emptyBuckets(),
+					[LessonType.REINFORCEMENT]: emptyBuckets(),
+					[LessonType.REMEDIAL]: emptyBuckets(),
+				};
+				byStudent.set(studentId, studentMap);
+			}
+			const bucket = studentMap[lessonType][cls] || studentMap[lessonType].execution;
+			bucket.push(roundedGrade);
+		}
+
+		const avgList = (arr: number[]) =>
+			arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+
+		const weightedFor = (b: DimBuckets) =>
+			(avgList(b.knowledge) * saber +
+				avgList(b.execution) * hacer +
+				avgList(b.behavior) * ser) /
+			totalWeight;
+
+		const result: { studentId: number; average: number }[] = [];
+		for (const [studentId, bucketsByType] of byStudent.entries()) {
+			const regularAvg = weightedFor(bucketsByType[LessonType.STANDARD]);
+			let finalAvg = Math.max(regularAvg, 1.0);
+
+			if (reinforcementStudents.has(studentId)) {
+				const rawReinf = weightedFor(bucketsByType[LessonType.REINFORCEMENT]);
+				const reinfAvg = Math.min(rawReinf, maxReinforcementGrade);
+				if (reinfAvg > 0) {
+					finalAvg = Math.max(finalAvg, Math.max(reinfAvg, 1.0));
+				}
+			}
+
+			if (remedialStudents.has(studentId)) {
+				const rawRem = weightedFor(bucketsByType[LessonType.REMEDIAL]);
+				const remAvg = Math.min(rawRem, maxRemedialGrade);
+				if (remAvg > 0) {
+					finalAvg = Math.max(finalAvg, Math.max(remAvg, 1.0));
+				}
+			}
+
+			result.push({
+				studentId,
+				average: Math.round(finalAvg * 100) / 100,
+			});
+		}
+
+		return result;
 	}
 
 	async countGradesByYear(

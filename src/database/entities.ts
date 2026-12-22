@@ -56,6 +56,9 @@ import { SurveySession } from '../modules/surveys/survey-session.entity';
 import { SurveyTemplate } from '../modules/surveys/survey-template.entity';
 import { User } from '../modules/users/user.entity';
 import { InstituteSubscription } from '../modules/subscriptions/entities/institute-subscription.entity';
+import { PromoCode } from '../modules/subscriptions/entities/promo-code.entity';
+import { PromoCodeRedemption } from '../modules/subscriptions/entities/promo-code-redemption.entity';
+import { PaymentTransaction } from '../modules/subscriptions/entities/payment-transaction.entity';
 import { UserGuardian } from '../modules/users/user-guardian.entity';
 import { UserToCourse } from '../modules/users/userToCourse.entity';
 import { UserToGroup } from '../modules/users/userToGroup.entity';
@@ -128,5 +131,8 @@ export const entities = [
 	SyncState,
 	SyncFileManifest,
 	InstituteSubscription,
+	PromoCode,
+	PromoCodeRedemption,
+	PaymentTransaction,
 ];
 

@@ -98,13 +98,52 @@ export class UsersService {
 		}
 	}
 
-	async getUserByCode(code: string, user?: User) {
-		const userToReturn = await this.userRepository
+	private buildLoginIdentifierQuery(cleanCode: string) {
+		const isNumeric = /^\d+$/.test(cleanCode);
+		const numericCode = isNumeric ? Number(cleanCode) : NaN;
+		const isPgInt32 =
+			isNumeric && Number.isSafeInteger(numericCode) && numericCode <= 2147483647;
+
+		const qb = this.userRepository
 			.createQueryBuilder('user')
 			.leftJoinAndSelect('user.institute', 'institute')
-			.where('user.code = :code OR user.email = :code', { code })
-			.addSelect('user.password')
-			.getOne();
+			.addSelect('user.password');
+
+		if (isPgInt32) {
+			qb.where(
+				'(user.code = :numericCode OR LOWER(user.email) = LOWER(:identifier) OR LOWER(user.document) = LOWER(:identifier))',
+				{
+					numericCode,
+					identifier: cleanCode,
+				},
+			);
+		} else {
+			qb.where(
+				'(LOWER(user.email) = LOWER(:identifier) OR LOWER(user.document) = LOWER(:identifier))',
+				{
+					identifier: cleanCode,
+				},
+			);
+		}
+
+		return qb.orderBy('user.exist', 'DESC').addOrderBy('user.id', 'ASC');
+	}
+
+	async getUsersByLoginIdentifier(code: string): Promise<User[]> {
+		const cleanCode = String(code ?? '').trim();
+		if (!cleanCode) {
+			return [];
+		}
+		return this.buildLoginIdentifierQuery(cleanCode).getMany();
+	}
+
+	async getUserByCode(code: string, user?: User) {
+		const cleanCode = String(code ?? '').trim();
+		if (!cleanCode) {
+			return null;
+		}
+
+		const userToReturn = await this.buildLoginIdentifierQuery(cleanCode).getOne();
 
 		if (
 			user &&
@@ -697,11 +736,103 @@ export class UsersService {
 						manager,
 					);
 				}
+				const instId = saved.institute?.id || existingUser.institute?.id;
+				if (userDto.exist === false && instId) {
+					await this.promoteSoleRemainingTeacherIfNeeded(manager, instId);
+				}
 				return saved;
 			},
 		);
 		delete returnUser.password;
 		return returnUser;
+	}
+
+	/**
+	 * Si al desactivar docentes queda un único docente activo en la institución
+	 * y no es administrador, lo promueve automáticamente a `admin`.
+	 */
+	private async promoteSoleRemainingTeacherIfNeeded(
+		manager: EntityManager,
+		instituteId: number,
+	): Promise<void> {
+		const repo = manager.getRepository(User);
+		const remaining = await repo.find({
+			where: {
+				institute: { id: instituteId },
+				rol: In(TEACHER_ROLES),
+				exist: true,
+			},
+		});
+		if (
+			remaining.length === 1 &&
+			remaining[0].rol !== Role.Admin &&
+			remaining[0].rol !== Role.SuperAdmin
+		) {
+			await repo.update(remaining[0].id, { rol: Role.Admin });
+		}
+	}
+
+	/**
+	 * Traspasa el rol de administrador a otro docente activo de la institución
+	 * (iniciado únicamente desde un perfil admin/superadmin).
+	 */
+	async transferAdmin(
+		targetUserId: number,
+		actor: User,
+		deactivateActor = true,
+	): Promise<User> {
+		if (actor.rol !== Role.Admin && actor.rol !== Role.SuperAdmin) {
+			throw new ForbiddenException(
+				'Solo un administrador puede traspasar el rol de administrador',
+			);
+		}
+		if (actor.id === Number(targetUserId)) {
+			throw new BadRequestException(
+				'El usuario destino debe ser distinto al administrador actual',
+			);
+		}
+
+		const target = await this.userRepository.findOne({
+			where: { id: Number(targetUserId) },
+			relations: ['institute'],
+		});
+		if (!target || !target.exist) {
+			throw new NotFoundException('El docente destino no existe o está inactivo');
+		}
+		if (
+			actor.rol !== Role.SuperAdmin &&
+			target.institute?.id !== actor.institute?.id
+		) {
+			throw new ForbiddenException(
+				'No puedes traspasar la administración a un usuario de otra institución',
+			);
+		}
+		if (!TEACHER_ROLES.includes(String(target.rol || '').toLowerCase())) {
+			throw new BadRequestException(
+				'Solo se puede traspasar la administración a un docente o directivo activo',
+			);
+		}
+
+		const updated = await this.userRepository.manager.transaction(
+			async (manager: EntityManager) => {
+				const repo = manager.getRepository(User);
+				await repo.update(target.id, { rol: Role.Admin });
+				if (actor.rol !== Role.SuperAdmin) {
+					await repo.update(
+						actor.id,
+						deactivateActor ? { exist: false } : { rol: Role.Teacher },
+					);
+				}
+				return repo.findOne({
+					where: { id: target.id },
+					relations: ['institute'],
+				});
+			},
+		);
+		if (updated) {
+			delete (updated as any).password;
+		}
+		return updated!;
 	}
 
 	async deleteUser(id: number): Promise<void> {

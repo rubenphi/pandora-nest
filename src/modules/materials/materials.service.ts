@@ -119,7 +119,13 @@ export class MaterialsService {
 				where: { id: Not(id), url: oldMaterial.url },
 			}));
 			if (oldMaterial.url && existeMaterial) {
-				fs.unlinkSync(filePath);
+				try {
+					if (filePath && fs.existsSync(filePath)) {
+						fs.unlinkSync(filePath);
+					}
+				} catch (err) {
+					console.warn('No se pudo eliminar archivo anterior del material:', err?.message || err);
+				}
 			}
 		}
 		const material: Material = await this.materialRepository.preload({
@@ -158,8 +164,13 @@ export class MaterialsService {
 
 		if (material.url && existeMaterial) {
 			console.log('Se borrará el material');
-
-			fs.unlinkSync(filePath);
+			try {
+				if (filePath && fs.existsSync(filePath)) {
+					fs.unlinkSync(filePath);
+				}
+			} catch (err) {
+				console.warn('No se pudo eliminar archivo físico del material:', err?.message || err);
+			}
 		}
 		await this.materialRepository.delete(id);
 	}

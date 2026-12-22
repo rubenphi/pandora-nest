@@ -47,7 +47,8 @@ public/nodejs/data/*.sqlite
 
 # ENV - CONFIG
 
-.env 
+.env
+.env*
 #ormconfig.ts
 
 # SQLite Database

@@ -217,4 +217,48 @@ describe('UsersService', () => {
 			).rejects.toThrow(ForbiddenException);
 		});
 	});
+
+	describe('getUserByCode', () => {
+		const mockQueryBuilder = () => {
+			const qb: any = {
+				leftJoinAndSelect: jest.fn().mockReturnThis(),
+				addSelect: jest.fn().mockReturnThis(),
+				where: jest.fn().mockReturnThis(),
+				orderBy: jest.fn().mockReturnThis(),
+				addOrderBy: jest.fn().mockReturnThis(),
+				getOne: jest.fn().mockResolvedValue(null),
+				getMany: jest.fn().mockResolvedValue([]),
+			};
+			userRepo.createQueryBuilder = jest.fn().mockReturnValue(qb);
+			return qb;
+		};
+
+		it('queries only email and document when identifier is non-numeric (avoids integer cast error on Postgres)', async () => {
+			const qb = mockQueryBuilder();
+			await service.getUserByCode('  docente@colegio.edu  ');
+
+			expect(qb.where).toHaveBeenCalledWith(
+				'(LOWER(user.email) = LOWER(:identifier) OR LOWER(user.document) = LOWER(:identifier))',
+				{ identifier: 'docente@colegio.edu' },
+			);
+		});
+
+		it('queries numeric code, email, and document when identifier is a valid 32-bit integer', async () => {
+			const qb = mockQueryBuilder();
+			await service.getUserByCode('10987654');
+
+			expect(qb.where).toHaveBeenCalledWith(
+				'(user.code = :numericCode OR LOWER(user.email) = LOWER(:identifier) OR LOWER(user.document) = LOWER(:identifier))',
+				{ numericCode: 10987654, identifier: '10987654' },
+			);
+		});
+
+		it('returns null without querying when identifier is blank', async () => {
+			const qb = mockQueryBuilder();
+			const res = await service.getUserByCode('   ');
+
+			expect(res).toBeNull();
+			expect(qb.getOne).not.toHaveBeenCalled();
+		});
+	});
 });

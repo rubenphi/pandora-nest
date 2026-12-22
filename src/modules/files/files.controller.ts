@@ -63,6 +63,27 @@ export class FilesController {
 		});
 	}
 
+	@Auth()
+	@Post('upload-base64')
+	async uploadBase64File(
+		@User() user: UserEntity,
+		@Body()
+		body: {
+			base64: string;
+			mimeType?: string;
+			fileName?: string;
+			module?: string;
+		},
+	) {
+		return this.filesService.saveBase64File({
+			base64: body?.base64,
+			mimeType: body?.mimeType,
+			fileName: body?.fileName,
+			module: body?.module,
+			instituteId: user?.institute?.id,
+		});
+	}
+
 	@Roles(Role.Admin, Role.Director, Role.Coordinator, Role.Teacher)
 	@Auth()
 	@Post('upload-multiple')

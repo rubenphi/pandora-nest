@@ -3,6 +3,7 @@ import {
 	Controller,
 	Get,
 	Header,
+	Headers,
 	Param,
 	ParseIntPipe,
 	Patch,
@@ -11,8 +12,11 @@ import {
 	UseGuards,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
-import { SubscriptionsService } from './subscriptions.service';
+import { Auth } from 'src/common/decorators';
+import { Role, Roles } from '../auth/roles.decorator';
 import { BillingProvider, SubscriptionStatus } from './entities/institute-subscription.entity';
+import { PaymentBillingCycle } from './entities/payment-transaction.entity';
+import { SubscriptionsService } from './subscriptions.service';
 
 @Controller('api/subscriptions')
 export class SubscriptionsController {
@@ -34,27 +38,26 @@ export class SubscriptionsController {
 		return this.subscriptionsService.getEntitlements(instituteId);
 	}
 
-	@UseGuards(AuthGuard('jwt'))
-	@Post('verify-playstore')
-	async verifyPlayStore(
+	@Auth()
+	@Roles(Role.Admin, Role.SuperAdmin, Role.Director)
+	@Post('redeem-promo')
+	async redeemPromo(
 		@Req() req: any,
-		@Body()
-		body: {
-			productId: string;
-			purchaseToken: string;
-			ownerEmail?: string;
-			periodMonths?: number;
-		},
+		@Body() body: { code: string; ownerEmail?: string },
 	) {
 		const instituteId =
 			Number(req.headers?.['x-institute-id']) ||
 			Number(req.user?.institute?.id) ||
 			Number(req.user?.instituteId) ||
 			1;
-		return this.subscriptionsService.verifyPlayStorePurchase(instituteId, body);
+		return this.subscriptionsService.redeemPromoCode(instituteId, body?.code, {
+			userId: req.user?.id,
+			ownerEmail: body?.ownerEmail || req.user?.email,
+		});
 	}
 
-	@UseGuards(AuthGuard('jwt'))
+	@Auth()
+	@Roles(Role.Admin, Role.SuperAdmin, Role.Director)
 	@Post('redeem-beta')
 	async redeemBeta(
 		@Req() req: any,
@@ -69,13 +72,212 @@ export class SubscriptionsController {
 			instituteId,
 			body?.code,
 			body?.ownerEmail || req.user?.email,
+			req.user?.id,
 		);
 	}
 
-	@UseGuards(AuthGuard('jwt'))
+	@Auth()
+	@Roles(Role.SuperAdmin)
+	@Get('promo-codes')
+	async listPromoCodes() {
+		return this.subscriptionsService.listPromoCodes();
+	}
+
+	@Auth()
+	@Roles(Role.SuperAdmin)
+	@Post('promo-codes')
+	async createPromoCode(
+		@Req() req: any,
+		@Body()
+		body: {
+			code: string;
+			planCode: string;
+			durationMonths: number;
+			maxUses?: number | null;
+			expiresAt?: string | null;
+			description?: string | null;
+		},
+	) {
+		return this.subscriptionsService.createPromoCode(body, req.user?.id);
+	}
+
+	@Auth()
+	@Roles(Role.SuperAdmin)
+	@Patch('promo-codes/:id')
+	async updatePromoCode(
+		@Param('id', ParseIntPipe) id: number,
+		@Body()
+		body: {
+			isActive?: boolean;
+			maxUses?: number | null;
+			expiresAt?: string | null;
+			description?: string | null;
+			durationMonths?: number;
+		},
+	) {
+		return this.subscriptionsService.updatePromoCode(id, body);
+	}
+
+	@Auth()
+	@Roles(Role.Admin, Role.SuperAdmin, Role.Director)
+	@Post('wompi/checkout')
+	async createWompiCheckout(
+		@Req() req: any,
+		@Body()
+		body: {
+			planCode: string;
+			billingCycle?: PaymentBillingCycle;
+			ownerEmail?: string;
+			redirectUrl?: string;
+		},
+	) {
+		const instituteId =
+			Number(req.headers?.['x-institute-id']) ||
+			Number(req.user?.institute?.id) ||
+			Number(req.user?.instituteId) ||
+			1;
+		return this.subscriptionsService.createWompiCheckout(instituteId, {
+			...body,
+			ownerEmail: body?.ownerEmail || req.user?.email,
+			userId: req.user?.id,
+		});
+	}
+
+	@Post('wompi/webhook')
+	async wompiWebhook(
+		@Body() body: any,
+		@Headers('x-event-checksum') headerChecksum?: string,
+	) {
+		return this.subscriptionsService.handleWompiWebhook(body, headerChecksum);
+	}
+
+	@Auth()
+	@Get('wompi/verify/:reference')
+	async verifyWompiReference(
+		@Req() req: any,
+		@Param('reference') reference: string,
+	) {
+		const instituteId =
+			Number(req.headers?.['x-institute-id']) ||
+			Number(req.user?.institute?.id) ||
+			Number(req.user?.instituteId) ||
+			1;
+		return this.subscriptionsService.verifyWompiReference(instituteId, reference);
+	}
+
+	@Auth()
+	@Roles(Role.Admin, Role.SuperAdmin, Role.Director)
+	@Post('verify-playstore')
+	async verifyPlayStore(
+		@Req() req: any,
+		@Body()
+		body: {
+			productId: string;
+			purchaseToken: string;
+			billingCycle?: PaymentBillingCycle;
+			ownerEmail?: string;
+			periodMonths?: number;
+			keepUserId?: number;
+		},
+	) {
+		const instituteId =
+			Number(req.headers?.['x-institute-id']) ||
+			Number(req.user?.institute?.id) ||
+			Number(req.user?.instituteId) ||
+			1;
+		return this.subscriptionsService.verifyPlayStorePurchase(instituteId, {
+			...body,
+			keepUserId: body?.keepUserId ?? req.user?.id,
+		});
+	}
+
+	@Post('playstore/rtdn')
+	async playStoreRtdn(@Body() body: any) {
+		return this.subscriptionsService.handlePlayStoreRtdn(body);
+	}
+
+	@Auth()
+	@Roles(Role.SuperAdmin)
+	@Get('admin/overview')
+	async getAdminOverview() {
+		return this.subscriptionsService.getAdminOverview();
+	}
+
+	@Auth()
+	@Roles(Role.SuperAdmin)
+	@Get('admin/institutes/:instituteId/users')
+	async getAdminInstituteUsers(
+		@Param('instituteId', ParseIntPipe) instituteId: number,
+	) {
+		return this.subscriptionsService.getAdminInstituteUsers(instituteId);
+	}
+
+	@Auth()
+	@Roles(Role.SuperAdmin)
+	@Patch('admin/institutes/:instituteId/adjust-months')
+	async adminAdjustMonths(
+		@Param('instituteId', ParseIntPipe) instituteId: number,
+		@Body() body: { deltaMonths: number },
+	) {
+		return this.subscriptionsService.adminAdjustMonths(
+			instituteId,
+			body?.deltaMonths,
+		);
+	}
+
+	@Auth()
+	@Roles(Role.SuperAdmin)
+	@Patch('admin/institutes/:instituteId')
+	async adminUpdateSubscription(
+		@Param('instituteId', ParseIntPipe) instituteId: number,
+		@Body()
+		body: {
+			planCode?: string;
+			status?: SubscriptionStatus;
+			billingProvider?: BillingProvider;
+			currentPeriodEnd?: string | null;
+			extraStorageGb?: number;
+			maxTeachersOverride?: number | null;
+			maxStorageBytesOverride?: number | null;
+			aiCreditsOverride?: number | null;
+			aiCreditsUsed?: number;
+			ownerEmail?: string | null;
+			keepUserId?: number;
+		},
+	) {
+		return this.subscriptionsService.adminUpdateSubscription(instituteId, body);
+	}
+
+	@Auth()
+	@Roles(Role.SuperAdmin)
+	@Patch('admin/users/:userId/status')
+	async adminUpdateUserStatus(
+		@Param('userId', ParseIntPipe) userId: number,
+		@Body() body: { exist?: boolean; rol?: string },
+	) {
+		return this.subscriptionsService.adminUpdateUserStatus(userId, body);
+	}
+
+	@Auth()
+	@Roles(Role.SuperAdmin)
+	@Get('admin/transactions')
+	async getAdminTransactions() {
+		return this.subscriptionsService.getAdminTransactions();
+	}
+
+	@Auth()
+	@Roles(Role.SuperAdmin)
+	@Get('admin/redemptions')
+	async getAdminRedemptions() {
+		return this.subscriptionsService.getAdminRedemptions();
+	}
+
+	@Auth()
+	@Roles(Role.Admin, Role.SuperAdmin)
 	@Patch(':instituteId/plan')
 	async updatePlan(
 		@Param('instituteId', ParseIntPipe) instituteId: number,
+		@Req() req: any,
 		@Body()
 		body: {
 			planCode: string;
@@ -84,9 +286,13 @@ export class SubscriptionsController {
 			periodMonths?: number;
 			extraStorageGb?: number;
 			ownerEmail?: string;
+			keepUserId?: number;
 		},
 	) {
-		return this.subscriptionsService.updatePlan(instituteId, body);
+		return this.subscriptionsService.updatePlan(instituteId, {
+			...body,
+			keepUserId: body?.keepUserId ?? req.user?.id,
+		});
 	}
 }
 

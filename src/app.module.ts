@@ -38,6 +38,7 @@ import { EducationLevelsModule } from './modules/education-levels/education-leve
 import { ElectionsModule } from './modules/elections/elections.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
+import { AiModule } from './modules/ai/ai.module';
 import { entities } from './database/entities';
 import { getDataDir, isValidSqlite } from './common/utils/paths.util';
 import { AppInitializerService } from './database/app-initializer.service';
@@ -53,6 +54,8 @@ import { AddSyncMetadataColumns1796800000000 } from './database/migrations/17968
 import { EnsureSyncInfraTables1796800000001 } from './database/migrations/1796800000001-EnsureSyncInfraTables';
 import { AddInstituteIdToSyncFileManifest1796800000002 } from './database/migrations/1796800000002-AddInstituteIdToSyncFileManifest';
 import { AddSurveyVisibilityAndOwnership1796900000000 } from './database/migrations/1796900000000-AddSurveyVisibilityAndOwnership';
+import { AddPromoCodesAndPaymentTransactions1797000000000 } from './database/migrations/1797000000000-AddPromoCodesAndPaymentTransactions';
+import { AddAiCreditsToSubscriptions1797100000000 } from './database/migrations/1797100000000-AddAiCreditsToSubscriptions';
 
 @Module({
 	imports: [
@@ -101,6 +104,8 @@ import { AddSurveyVisibilityAndOwnership1796900000000 } from './database/migrati
 							EnsureSyncInfraTables1796800000001,
 							AddInstituteIdToSyncFileManifest1796800000002,
 							AddSurveyVisibilityAndOwnership1796900000000,
+							AddPromoCodesAndPaymentTransactions1797000000000,
+							AddAiCreditsToSubscriptions1797100000000,
 						],
 						migrationsRun: true,
 					};
@@ -136,6 +141,8 @@ import { AddSurveyVisibilityAndOwnership1796900000000 } from './database/migrati
 						EnsureSyncInfraTables1796800000001,
 						AddInstituteIdToSyncFileManifest1796800000002,
 						AddSurveyVisibilityAndOwnership1796900000000,
+						AddPromoCodesAndPaymentTransactions1797000000000,
+						AddAiCreditsToSubscriptions1797100000000,
 					],
 					migrationsRun: true,
 					retryAttempts: 3,
@@ -176,6 +183,7 @@ import { AddSurveyVisibilityAndOwnership1796900000000 } from './database/migrati
 		ElectionsModule,
 		SyncModule,
 		SubscriptionsModule,
+		AiModule,
 		TypeOrmModule.forFeature([User, Institute, SurveyTemplate]),
 	],
 	providers: [AppInitializerService],

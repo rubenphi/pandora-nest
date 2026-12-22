@@ -14,7 +14,7 @@ export type SubscriptionStatus =
 	| 'expired'
 	| 'cancelled';
 
-export type BillingProvider = 'playstore' | 'pse' | 'manual' | 'none';
+export type BillingProvider = 'playstore' | 'wompi' | 'pse' | 'manual' | 'none';
 
 @Entity('institute_subscriptions')
 export class InstituteSubscription {
@@ -58,6 +58,15 @@ export class InstituteSubscription {
 
 	@Column({ type: 'bigint', nullable: true })
 	maxStorageBytesOverride: number | null;
+
+	@Column({ type: 'integer', nullable: true })
+	aiCreditsOverride: number | null;
+
+	@Column({ type: 'integer', default: 0 })
+	aiCreditsUsed: number;
+
+	@Column({ nullable: true })
+	aiCreditsResetAt: Date | null;
 
 	@CreateDateColumn()
 	createdAt: Date;

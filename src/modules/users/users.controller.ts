@@ -2,6 +2,7 @@ import {
 	Controller,
 	Get,
 	Param,
+	ParseIntPipe,
 	Post,
 	Query,
 	Body,
@@ -119,6 +120,22 @@ export class UsersController {
 		@UserDecorator() userLoged: User,
 	): Promise<User[]> {
 		return this.userService.createBulkUsers(createBulkUserDto, userLoged);
+	}
+
+	@Roles(Role.Admin)
+	@Auth()
+	@Post(':id/transfer-admin')
+	@ApiOperation({ summary: 'Transfer admin role to another active teacher' })
+	transferAdmin(
+		@Param('id', ParseIntPipe) id: number,
+		@Body() body: { deactivateCurrentAdmin?: boolean },
+		@UserDecorator() user: User,
+	): Promise<User> {
+		return this.userService.transferAdmin(
+			id,
+			user,
+			body?.deactivateCurrentAdmin !== false,
+		);
 	}
 
 	@Roles(Role.Admin, Role.Director, Role.Coordinator)

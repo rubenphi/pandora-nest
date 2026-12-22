@@ -36,14 +36,18 @@ export class AuthService {
 	async validateUser(code: string, password: string): Promise<User | null> {
 		const cleanCode = (code || '').trim();
 		const cleanPassword = (password || '').trim();
-		const user = await this.userService.getUserByCode(cleanCode);
+		const candidates =
+			await this.userService.getUsersByLoginIdentifier(cleanCode);
 
-		if (user) {
-			const isMatch = await compare(cleanPassword, user.password);
-			if (isMatch) {
-				return user;
+		if (candidates.length > 0) {
+			for (const candidate of candidates) {
+				if (
+					candidate.password &&
+					(await compare(cleanPassword, candidate.password))
+				) {
+					return candidate;
+				}
 			}
-			return null;
 		}
 
 		return this.tryCloudFallbackLogin(cleanCode, cleanPassword);
@@ -73,9 +77,12 @@ export class AuthService {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ code: cleanCode, password: cleanPassword }),
-				signal: AbortSignal.timeout(4500),
+				signal: AbortSignal.timeout(15000),
 			});
 			if (!resp.ok) {
+				this.logger.warn(
+					`[AuthService] Respaldo de login en nube respondió HTTP ${resp.status} para "${cleanCode}"`,
+				);
 				return null;
 			}
 
@@ -125,8 +132,8 @@ export class AuthService {
 					name: remoteUser.name || '',
 					lastName: remoteUser.lastName || '',
 					email: remoteUser.email || null,
-					code: remoteUser.code,
-					document: remoteUser.document || remoteUser.code,
+					code: Number(remoteUser.code) || 0,
+					document: remoteUser.document || String(remoteUser.code),
 					documentType: normalizeDocumentType(remoteUser.documentType),
 					telephone: remoteUser.telephone || null,
 					password: cleanPassword,
@@ -139,7 +146,10 @@ export class AuthService {
 				await this.dataSource
 					.query('DELETE FROM sync_outbox WHERE syncedAt IS NULL')
 					.catch(() => null);
-				restoredUser = await this.userService.getUserByCode(String(saved.code));
+				restoredUser = await userRepo.findOne({
+					where: { id: saved.id },
+					relations: ['institute'],
+				});
 			}, 'cloud_restore');
 
 			if (restoredUser) {
@@ -150,7 +160,7 @@ export class AuthService {
 			}
 			return restoredUser;
 		} catch (err: any) {
-			this.logger.debug(
+			this.logger.warn(
 				`[AuthService] Respaldo de login en nube no disponible: ${err?.message || err}`,
 			);
 			return null;

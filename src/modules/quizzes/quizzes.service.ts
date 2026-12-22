@@ -83,7 +83,14 @@ export class QuizzesService {
 	async findOne(id: number): Promise<Quiz> {
 		return this.quizRepository.findOne({
 			where: { id },
-			relations: ['questions', 'questions.options', , 'institute'],
+			relations: [
+				'questions',
+				'questions.options',
+				'institute',
+				'lesson',
+				'lesson.course',
+				'lesson.area',
+			],
 		});
 	}
 
